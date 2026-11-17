@@ -5,14 +5,18 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-// ✅ IMPORT API
-import { loginTeacher, loginParent, loginStudent } from '../services/api';
+import {
+  loginTeacher,
+  loginParent,
+  loginPrincipal,
+  loginTutor,
+} from '../services/api';
 
 const ROLES = [
   {
@@ -33,10 +37,15 @@ const ROLES = [
     description: 'School-wide\nadministration',
     icon: '🎓',
   },
+  {
+    id: 'Tutor',
+    label: 'Tutor',
+    description: 'Helping students\nimprove student performance',
+    icon: '📘',
+  },
 ];
 
 export default function LoginScreen({ navigation }) {
-  console.log("hello")
   const [selectedRole, setSelectedRole] = useState('teacher');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -44,7 +53,6 @@ export default function LoginScreen({ navigation }) {
   const [usernameFocused, setUsernameFocused] = useState(false);
   const [passwordFocused, setPasswordFocused] = useState(false);
 
-  // ✅ UPDATED LOGIN FUNCTION
   const handleLogin = async () => {
     if (!username.trim()) {
       alert('Please enter your username.');
@@ -56,62 +64,64 @@ export default function LoginScreen({ navigation }) {
       return;
     }
 
-    try {
-      const data = {
-        emailOrName: username,
-        password: password,
-      };
+    const data = {
+      emailOrName: username.trim(),
+      password,
+    };
 
+    try {
       let response;
+      let userData;
+      let dashboard;
+      let paramName;
 
       if (selectedRole === 'teacher') {
-        try {
-          response = await loginTeacher(data);
-
-          console.log("FULL RESPONSE:", JSON.stringify(response, null, 2));
-
-          const teacherData = response?.data?.data || response?.data;
-
-          console.log("TEACHER EXTRACTED:", teacherData);
-
-          if (teacherData) {
-            navigation.replace('teacherdashboard', {
-              teacher: teacherData
-            });
-          } else {
-            alert("Teacher data not found in response");
-          }
-
-        } catch (err) {
-          console.log("Teacher login error:", err.response?.data || err.message);
-        }
-      }
-      else if (selectedRole === 'parent') {
-        try {
-          const response = await loginParent(data);
-
-          // ✅ handle both API formats
-          const parentData = response?.data?.data || response?.data;
-
-          if (response.status === 200 && parentData) {
-            navigation.replace('parentdashboard', { parent: parentData });
-          } else {
-            alert('Invalid login');
-          }
-
-        } catch (error) {
-          console.log(error?.response?.data || error.message);
-          alert('Login failed');
-        }
+        response = await loginTeacher(data);
+        userData = response?.data?.data || response?.data;
+        dashboard = 'teacherdashboard';
+        paramName = 'teacher';
+      } else if (selectedRole === 'Tutor') {
+        response = await loginTutor(data);
+        userData = response?.data?.data || response?.data;
+        dashboard = 'tutordashboard';
+        paramName = 'tutor';
+      } else if (selectedRole === 'parent') {
+        response = await loginParent(data);
+        userData = response?.data?.data || response?.data;
+        dashboard = 'parentdashboard';
+        paramName = 'parent';
+      } else if (selectedRole === 'principal') {
+        response = await loginPrincipal(data);
+        userData = response?.data?.data || response?.data;
+        dashboard = 'principaldashboard';
+        paramName = 'principal';
       }
 
-      else if (selectedRole === 'principal') {
-        alert('Principal login not implemented yet');
+      if (response?.status === 200 && userData) {
+        navigation.replace(dashboard, {
+          [paramName]: userData,
+        });
+      } else if (userData && dashboard) {
+        navigation.replace(dashboard, {
+          [paramName]: userData,
+        });
+      } else {
+        alert('Invalid login or user data not found.');
       }
-
     } catch (error) {
-      console.log('Login Error:', error.response?.data || error.message);
-      alert('Invalid username or password');
+      console.log(
+        'Login error:',
+        error?.response?.data || error.message
+      );
+      alert('Login failed. Please check your credentials.');
+    }
+  };
+
+  const handleRegister = () => {
+    if (selectedRole === 'principal') {
+      navigation.navigate('registerprincipal');
+    } else if (selectedRole === 'Tutor') {
+      navigation.navigate('TutorRegister');
     }
   };
 
@@ -121,40 +131,64 @@ export default function LoginScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#E8F4FD" />
+      <StatusBar
+        barStyle="dark-content"
+        backgroundColor="#E8F4FD"
+      />
+
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-
         <View style={styles.logoWrapper}>
           <View style={styles.logoCircle}>
             <Text style={styles.logoEmoji}>🏫</Text>
           </View>
         </View>
 
-        <Text style={styles.title}>Welcome to Online School{'\n'}Diary</Text>
-        <Text style={styles.subtitle}>Select your role to continue</Text>
+        <Text style={styles.title}>
+          Welcome to Online School{' \n'}Diary
+        </Text>
 
+        <Text style={styles.subtitle}>
+          Select your role to continue
+        </Text>
+
+        {/* Role Selection */}
         <View style={styles.rolesContainer}>
           {ROLES.map((role) => {
             const isSelected = selectedRole === role.id;
+
             return (
               <TouchableOpacity
                 key={role.id}
-                style={[styles.roleCard, isSelected && styles.roleCardActive]}
+                style={[
+                  styles.roleCard,
+                  isSelected && styles.roleCardActive,
+                ]}
                 onPress={() => setSelectedRole(role.id)}
+                activeOpacity={0.8}
               >
                 <View style={styles.roleIconBox}>
-                  <Text style={styles.roleEmoji}>{role.icon}</Text>
+                  <Text style={styles.roleEmoji}>
+                    {role.icon}
+                  </Text>
                 </View>
 
                 <View style={styles.roleTextBox}>
-                  <Text style={[styles.roleLabel, isSelected && styles.roleLabelActive]}>
+                  <Text
+                    style={[
+                      styles.roleLabel,
+                      isSelected && styles.roleLabelActive,
+                    ]}
+                  >
                     {role.label}
                   </Text>
-                  <Text style={styles.roleDesc}>{role.description}</Text>
+
+                  <Text style={styles.roleDesc}>
+                    {role.description}
+                  </Text>
                 </View>
               </TouchableOpacity>
             );
@@ -164,14 +198,22 @@ export default function LoginScreen({ navigation }) {
         {/* Username */}
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>Username</Text>
-          <View style={[styles.inputRow, usernameFocused && styles.inputRowFocused]}>
+
+          <View
+            style={[
+              styles.inputRow,
+              usernameFocused && styles.inputRowFocused,
+            ]}
+          >
             <TextInput
               style={styles.textInput}
               placeholder="Your username"
+              placeholderTextColor="#7E9BB5"
               value={username}
               onChangeText={setUsername}
               onFocus={() => setUsernameFocused(true)}
               onBlur={() => setUsernameFocused(false)}
+              autoCapitalize="none"
             />
           </View>
         </View>
@@ -179,37 +221,71 @@ export default function LoginScreen({ navigation }) {
         {/* Password */}
         <View style={styles.fieldGroup}>
           <Text style={styles.fieldLabel}>Password</Text>
-          <View style={[styles.inputRow, passwordFocused && styles.inputRowFocused]}>
+
+          <View
+            style={[
+              styles.inputRow,
+              passwordFocused && styles.inputRowFocused,
+            ]}
+          >
             <TextInput
               style={styles.textInput}
               placeholder="Enter password"
+              placeholderTextColor="#7E9BB5"
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
               onFocus={() => setPasswordFocused(true)}
               onBlur={() => setPasswordFocused(false)}
             />
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-              <Text>{showPassword ? '🙈' : '👁️'}</Text>
+
+            <TouchableOpacity
+              onPress={() => setShowPassword(!showPassword)}
+            >
+              <Text>
+                {showPassword ? '🙈' : '👁️'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Login Button */}
-        <TouchableOpacity style={styles.loginBtn} onPress={handleLogin}>
+        {/* Login Button: Always Visible */}
+        <TouchableOpacity
+          style={styles.loginBtn}
+          onPress={handleLogin}
+          activeOpacity={0.8}
+        >
           <Text style={styles.loginBtnText}>Login</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.forgotBtn} onPress={handleForgotPassword}>
-          <Text style={styles.forgotText}>Forgot Password?</Text>
-        </TouchableOpacity>
+        {/* Register Button: Principal and Tutor Only */}
+        {(selectedRole === 'principal' ||
+          selectedRole === 'Tutor') && (
+          <TouchableOpacity
+            style={styles.registerBtn}
+            onPress={handleRegister}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.registerBtnText}>
+              Register
+            </Text>
+          </TouchableOpacity>
+        )}
 
+        {/* Forgot Password */}
+        <TouchableOpacity
+          style={styles.forgotBtn}
+          onPress={handleForgotPassword}
+        >
+          <Text style={styles.forgotText}>
+            Forgot Password?
+          </Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-// ─── Theme ───────────────────────────────────
 const BLUE = '#3B82C4';
 const LIGHT_BG = '#E8F4FD';
 const WHITE = '#FFFFFF';
@@ -222,6 +298,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: LIGHT_BG,
   },
+
   scrollContent: {
     flexGrow: 1,
     alignItems: 'center',
@@ -230,8 +307,10 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
 
-  // Logo
-  logoWrapper: { marginBottom: 18 },
+  logoWrapper: {
+    marginBottom: 18,
+  },
+
   logoCircle: {
     width: 68,
     height: 68,
@@ -246,12 +325,16 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.35,
         shadowRadius: 10,
       },
-      android: { elevation: 8 },
+      android: {
+        elevation: 8,
+      },
     }),
   },
-  logoEmoji: { fontSize: 30 },
 
-  // Heading
+  logoEmoji: {
+    fontSize: 30,
+  },
+
   title: {
     fontSize: 22,
     fontWeight: '700',
@@ -260,6 +343,7 @@ const styles = StyleSheet.create({
     lineHeight: 30,
     marginBottom: 6,
   },
+
   subtitle: {
     fontSize: 13,
     color: GREY_TEXT,
@@ -267,12 +351,12 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
 
-  // Role Cards
   rolesContainer: {
     width: '100%',
     marginBottom: 22,
     gap: 10,
   },
+
   roleCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -282,7 +366,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderWidth: 1.5,
     borderColor: BORDER,
-    position: 'relative',
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -290,22 +373,17 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.07,
         shadowRadius: 4,
       },
-      android: { elevation: 2 },
+      android: {
+        elevation: 2,
+      },
     }),
   },
+
   roleCardActive: {
     borderColor: BLUE,
     backgroundColor: '#F0F8FF',
   },
-  activeDot: {
-    position: 'absolute',
-    top: 14,
-    left: 58,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#E53E3E',
-  },
+
   roleIconBox: {
     width: 38,
     height: 38,
@@ -315,49 +393,44 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 12,
   },
-  roleEmoji: { fontSize: 18 },
-  roleTextBox: { flex: 1 },
+
+  roleEmoji: {
+    fontSize: 18,
+  },
+
+  roleTextBox: {
+    flex: 1,
+  },
+
   roleLabel: {
     fontSize: 14,
     fontWeight: '700',
     color: DARK_TEXT,
     marginBottom: 2,
   },
-  roleLabelActive: { color: BLUE },
+
+  roleLabelActive: {
+    color: BLUE,
+  },
+
   roleDesc: {
     fontSize: 11,
     color: GREY_TEXT,
     lineHeight: 15,
   },
-  radioOuter: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: '#C0D6E8',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 10,
-  },
-  radioOuterActive: { borderColor: BLUE },
-  radioInner: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: BLUE,
-  },
 
-  // Inputs
   fieldGroup: {
     width: '100%',
     marginBottom: 14,
   },
+
   fieldLabel: {
     fontSize: 13,
     fontWeight: '600',
     color: DARK_TEXT,
     marginBottom: 7,
   },
+
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -368,21 +441,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 50,
   },
-  inputRowFocused: { borderColor: BLUE },
-  fieldIcon: {
-    fontSize: 16,
-    marginRight: 10,
+
+  inputRowFocused: {
+    borderColor: BLUE,
   },
+
   textInput: {
     flex: 1,
     fontSize: 14,
     color: DARK_TEXT,
     paddingVertical: 0,
   },
-  eyeBtn: { padding: 2, marginLeft: 6 },
-  eyeIcon: { fontSize: 16 },
 
-  // Login Button
   loginBtn: {
     width: '100%',
     height: 52,
@@ -399,9 +469,12 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.4,
         shadowRadius: 10,
       },
-      android: { elevation: 7 },
+      android: {
+        elevation: 7,
+      },
     }),
   },
+
   loginBtnText: {
     color: WHITE,
     fontSize: 16,
@@ -409,8 +482,29 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
 
-  // Forgot
-  forgotBtn: { marginTop: 14 },
+  registerBtn: {
+    width: '100%',
+    height: 52,
+    backgroundColor: WHITE,
+    borderWidth: 1.5,
+    borderColor: BLUE,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+
+  registerBtnText: {
+    color: BLUE,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+
+  forgotBtn: {
+    marginTop: 14,
+  },
+
   forgotText: {
     fontSize: 13,
     color: BLUE,

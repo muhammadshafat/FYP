@@ -4,7 +4,7 @@ import {
     View, Text, TouchableOpacity, StyleSheet,
     SafeAreaView, ScrollView, Platform,
 } from 'react-native';
-import { COLORS, RADIUS, SHADOW } from '../theme';
+import { COLORS, RADIUS, SHADOW } from './theme';
 
 const COMPLAINTS = [
     { id: '1', date: '24 Oct 2023', title: 'Inadequate playground supervision', against: 'Suleman Ali', classGrade: '4-B', time: '10:45 AM' },

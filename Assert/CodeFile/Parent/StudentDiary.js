@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
-    View, Text, TouchableOpacity, StyleSheet,
-    FlatList, Platform, ActivityIndicator,
+    View,
+    Text,
+    TouchableOpacity,
+    StyleSheet,
+    FlatList,
+    ActivityIndicator,
+    Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -10,294 +15,775 @@ import { getStudentDiary } from '../../services/api';
 
 export default function StudentDiaryScreen({ navigation, route }) {
 
-    const child = route?.params?.child;
+    // ==========================================
+    // STUDENT
+    // ==========================================
 
+    const child = route?.params?.child;
     const sid = child?.sid;
 
+    // ==========================================
+    // STATE
+    // ==========================================
+
+    // API category:
+    // Homework
+    // Note
     const [activeTab, setActiveTab] = useState('Homework');
-    const [loading, setLoading] = useState(true);
-    const [homework, setHomework] = useState([]);
-    const [notes, setNotes] = useState([]);
+
+    const [loading, setLoading] = useState(false);
+
+    // Current API result
+    const [diaryData, setDiaryData] = useState([]);
+
+    // ==========================================
+    // GET STUDENT DIARY
+    // ==========================================
 
     const fetchDiary = async (category) => {
+
+        if (!sid) {
+            console.log('Student ID not found');
+            setDiaryData([]);
+            return;
+        }
+
         try {
+
             setLoading(true);
 
-            if (!sid) return;
+            console.log(
+                'getStudentDiary:',
+                'sid =',
+                sid,
+                'category =',
+                category
+            );
 
-            const res = await getStudentDiary(sid, category);
+            // ==================================
+            // API CALL
+            // ==================================
+
+            const res = await getStudentDiary(
+                sid,
+                category
+            );
+
             const data = res?.data || [];
 
-            if (category === 'Homework') {
-                setHomework(data);
-            } else {
-                setNotes(data);
-            }
+            console.log(
+                'Student Diary Response:',
+                data
+            );
 
-            if (data.length === 0) {
-                alert(`No ${category} today`);
-            }
+            setDiaryData(data);
 
-        } catch (err) {
-            console.log(err?.response?.data || err.message);
-            alert("API Error");
+        } catch (error) {
+
+            console.log(
+                'Student Diary Error:',
+                error?.response?.data || error?.message
+            );
+
+            setDiaryData([]);
+
+            Alert.alert(
+                'Error',
+                'Unable to load student diary.'
+            );
+
         } finally {
+
             setLoading(false);
+
         }
     };
+
+    // ==========================================
+    // LOAD DATA WHEN TAB CHANGES
+    // ==========================================
+
     useEffect(() => {
+
         fetchDiary(activeTab);
-    }, [activeTab]);
 
-    const renderItem = ({ item }) => (
-        <View style={styles.hwCard}>
-            <Text style={styles.studentNameSmall}>{item.sname}</Text>
-            <Text style={styles.hwTask}>{item.description}</Text>
-        </View>
-    );
+    }, [activeTab, sid]);
 
-    if (loading) {
-        return (
-            <SafeAreaView style={styles.safe}>
-                <ActivityIndicator size="large" color={COLORS.blue} />
-            </SafeAreaView>
+    // ==========================================
+    // CHANGE TAB
+    // ==========================================
+
+    const handleTabChange = (category) => {
+
+        console.log(
+            'Changing diary category:',
+            category
         );
-    }
+
+        // This will cause useEffect to call:
+        //
+        // getStudentDiary(sid, 'Homework')
+        //
+        // OR
+        //
+        // getStudentDiary(sid, 'Note')
+
+        setActiveTab(category);
+    };
+
+    // ==========================================
+    // OPEN NOTE COMMENTS
+    // ==========================================
+
+    const openNote = (item) => {
+
+        console.log(
+            'Opening diary note:',
+            item
+        );
+
+        navigation.navigate('DiaryComment', {
+
+            // Student ID
+            sid: sid,
+
+            // Important:
+            // unique diary/note ID
+            did: item.did,
+
+            // Complete note
+            note: item,
+
+        });
+    };
+
+    // ==========================================
+    // RENDER ITEM
+    // ==========================================
+
+    const renderItem = ({ item }) => {
+
+        // ======================================
+        // HOMEWORK
+        // ======================================
+
+        if (activeTab === 'Homework') {
+
+            return (
+                <View style={styles.hwCard}>
+
+                    {/* SUBJECT */}
+                    <Text style={styles.subjectName}>
+                        {item.sname || 'Subject'}
+                    </Text>
+
+                    {/* HOMEWORK */}
+                    <Text style={styles.description}>
+                        {item.description || ''}
+                    </Text>
+
+                </View>
+            );
+        }
+
+        // ======================================
+        // NOTE
+        // ======================================
+
+        return (
+            <TouchableOpacity
+                activeOpacity={0.75}
+                style={styles.noteCard}
+                onPress={() => openNote(item)}
+            >
+
+                {/* NOTE HEADER */}
+                <View style={styles.noteHeader}>
+
+                    {/* SUBJECT */}
+                    <Text style={styles.noteSubject}>
+                        {item.sname || 'Subject'}
+                    </Text>
+
+                    {/* NEW REPLY */}
+                    {item.hasReply === true &&
+                        item.replyRead === false && (
+
+                            <View
+                                style={
+                                    styles.notificationBadge
+                                }
+                            >
+                                <Text
+                                    style={
+                                        styles.notificationText
+                                    }
+                                >
+                                    NEW
+                                </Text>
+                            </View>
+
+                        )}
+
+                </View>
+
+                {/* NOTE DESCRIPTION */}
+                <Text style={styles.noteDescription}>
+                    {item.description || ''}
+                </Text>
+
+                {/* TEACHER */}
+                <View style={styles.teacherRow}>
+
+                    <Text style={styles.teacherLabel}>
+                        TEACHER:
+                    </Text>
+
+                    <Text style={styles.teacherName}>
+                        {item.tname || 'Unknown'}
+                    </Text>
+
+                </View>
+
+                {/* COMMENT LINK */}
+                <View style={styles.commentRow}>
+
+                    <Text style={styles.commentLink}>
+                        View / Comment
+                    </Text>
+
+                    <Text style={styles.commentArrow}>
+                        →
+                    </Text>
+
+                </View>
+
+            </TouchableOpacity>
+        );
+    };
+
+    // ==========================================
+    // EMPTY STATE
+    // ==========================================
+
+    const renderEmpty = () => {
+
+        if (loading) {
+            return null;
+        }
+
+        return (
+            <View style={styles.emptyContainer}>
+
+                <Text style={styles.emptyIcon}>
+                    📝
+                </Text>
+
+                <Text style={styles.emptyTitle}>
+                    No {activeTab}
+                </Text>
+
+                <Text style={styles.emptyText}>
+                    No {activeTab.toLowerCase()} records
+                    available for this student.
+                </Text>
+
+            </View>
+        );
+    };
+
+    // ==========================================
+    // SCREEN
+    // ==========================================
 
     return (
         <SafeAreaView style={styles.safe}>
 
+            {/* ==================================
+                HEADER
+            ================================== */}
+
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()}>
-                    <Text style={{ fontSize: 22 }}>←</Text>
+
+                <TouchableOpacity
+                    style={styles.backButton}
+                    onPress={() => navigation.goBack()}
+                >
+                    <Text style={styles.backArrow}>
+                        ←
+                    </Text>
                 </TouchableOpacity>
 
-                <Text style={styles.headerTitle}>Student Diary</Text>
+                <Text style={styles.headerTitle}>
+                    {child?.sname ? `${child.sname}'s Diary` : 'Student Diary'}
+                </Text>
 
-                <Text>🔍</Text>
+                <View style={styles.headerRight} />
+
             </View>
+
+            {/* ==================================
+                TABS
+            ================================== */}
 
             <View style={styles.tabRow}>
-                {['Homework', 'Note'].map((t) => (
-                    <TouchableOpacity
-                        key={t}
-                        style={[styles.tabBtn, activeTab === t && styles.tabBtnActive]}
-                        onPress={() => setActiveTab(t)}
+
+                {/* HOMEWORK */}
+
+                <TouchableOpacity
+                    activeOpacity={0.7}
+                    style={[
+                        styles.tabButton,
+
+                        activeTab === 'Homework' &&
+                            styles.activeTabButton,
+                    ]}
+                    onPress={() =>
+                        handleTabChange('Homework')
+                    }
+                >
+
+                    <Text
+                        style={[
+                            styles.tabText,
+
+                            activeTab === 'Homework' &&
+                                styles.activeTabText,
+                        ]}
                     >
-                        <Text style={[styles.tabBtnText, activeTab === t && styles.tabBtnTextActive]}>
-                            {t}
-                        </Text>
-                    </TouchableOpacity>
-                ))}
+                        Homework
+                    </Text>
+
+                </TouchableOpacity>
+
+
+                {/* NOTE */}
+
+                <TouchableOpacity
+                    activeOpacity={0.7}
+                    style={[
+                        styles.tabButton,
+
+                        activeTab === 'Note' &&
+                            styles.activeTabButton,
+                    ]}
+                    onPress={() =>
+                        handleTabChange('Note')
+                    }
+                >
+
+                    <Text
+                        style={[
+                            styles.tabText,
+
+                            activeTab === 'Note' &&
+                                styles.activeTabText,
+                        ]}
+                    >
+                        Note
+                    </Text>
+
+                </TouchableOpacity>
+
             </View>
 
-            <FlatList
-                data={activeTab === 'Homework' ? homework : notes}
-                keyExtractor={(item, index) => index.toString()}
-                renderItem={renderItem}
-                contentContainerStyle={{ padding: 16 }}
-                ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
-            />
+            {/* ==================================
+                LOADING
+            ================================== */}
+
+            {loading ? (
+
+                <View style={styles.loadingContainer}>
+
+                    <ActivityIndicator
+                        size="large"
+                        color={COLORS.blue}
+                    />
+
+                </View>
+
+            ) : (
+
+                /* ==================================
+                   DIARY LIST
+                ================================== */
+
+                <FlatList
+                    data={diaryData}
+
+                    keyExtractor={(item, index) => {
+
+                        if (item.did) {
+                            return String(item.did);
+                        }
+
+                        return String(index);
+                    }}
+
+                    renderItem={renderItem}
+
+                    ListEmptyComponent={renderEmpty}
+
+                    contentContainerStyle={[
+                        styles.listContent,
+
+                        diaryData.length === 0 &&
+                            styles.emptyList,
+                    ]}
+
+                    ItemSeparatorComponent={() => (
+                        <View
+                            style={{
+                                height: 12,
+                            }}
+                        />
+                    )}
+
+                    showsVerticalScrollIndicator={false}
+
+                    refreshing={loading}
+
+                    onRefresh={() =>
+                        fetchDiary(activeTab)
+                    }
+                />
+
+            )}
 
         </SafeAreaView>
     );
 }
+
+
+// ==================================================
+// STYLES
+// ==================================================
+
 const styles = StyleSheet.create({
+
+    // ==============================================
+    // SCREEN
+    // ==============================================
+
     safe: {
         flex: 1,
         backgroundColor: COLORS.white,
     },
+
+    // ==============================================
+    // HEADER
+    // ==============================================
+
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+
         paddingHorizontal: 16,
         paddingVertical: 12,
+
         borderBottomWidth: 1,
         borderBottomColor: COLORS.border,
     },
-    backBtn: {
+
+    backButton: {
+        width: 40,
         padding: 4,
     },
+
     backArrow: {
-        fontSize: 22,
+        fontSize: 24,
         color: COLORS.textPrimary,
     },
+
     headerTitle: {
         fontSize: 18,
         fontWeight: '700',
         color: COLORS.textPrimary,
     },
-    listWrapper: {
-        flex: 1,
+
+    headerRight: {
+        width: 40,
     },
-    listContent: {
-        paddingHorizontal: 16,
-    },
-    studentRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        gap: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: COLORS.divider,
-    },
-    studentAvatar: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: COLORS.blueLight,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    studentName: {
-        fontSize: 15,
-        fontWeight: '700',
-        color: COLORS.textPrimary,
-    },
-    studentMeta: {
-        fontSize: 12,
-        color: COLORS.textSecondary,
-        marginTop: 2,
-    },
+
+    // ==============================================
+    // TABS
+    // ==============================================
+
     tabRow: {
         flexDirection: 'row',
+
         paddingHorizontal: 16,
         paddingVertical: 12,
+
         gap: 10,
     },
-    tabBtn: {
+
+    tabButton: {
         flex: 1,
+
         borderWidth: 1.5,
         borderColor: COLORS.border,
+
         borderRadius: RADIUS.full,
+
         paddingVertical: 10,
+
         alignItems: 'center',
     },
-    tabBtnActive: {
+
+    activeTabButton: {
         backgroundColor: COLORS.blue,
         borderColor: COLORS.blue,
     },
-    tabBtnText: {
+
+    tabText: {
         fontSize: 13,
         fontWeight: '600',
         color: COLORS.textSecondary,
     },
-    tabBtnTextActive: {
+
+    activeTabText: {
         color: COLORS.white,
     },
-    dateDivider: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        marginBottom: 8,
+
+    // ==============================================
+    // LIST
+    // ==============================================
+
+    listContent: {
+        padding: 16,
+        paddingBottom: 30,
     },
-    dateLine: {
-        flex: 1,
-        height: 1,
-        backgroundColor: COLORS.divider,
+
+    emptyList: {
+        flexGrow: 1,
     },
-    dateLabel: {
-        fontSize: 11,
-        fontWeight: '600',
-        color: COLORS.textMuted,
-        marginHorizontal: 10,
-        letterSpacing: 0.5,
-    },
+
+    // ==============================================
+    // HOMEWORK CARD
+    // ==============================================
+
     hwCard: {
         backgroundColor: COLORS.white,
+
         borderRadius: RADIUS.lg,
+
         padding: 14,
+
         ...SHADOW.sm,
+
         borderWidth: 1,
         borderColor: COLORS.divider,
     },
-    hwCardHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 10,
-    },
-    subjectBadge: {
-        borderWidth: 1.5,
-        borderRadius: RADIUS.full,
-        paddingHorizontal: 10,
-        paddingVertical: 3,
-    },
-    subjectText: {
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 0.5,
-    },
-    hwTask: {
-        fontSize: 13,
-        color: COLORS.textSecondary,
-        lineHeight: 20,
-    },
-    noteCard: {
-        backgroundColor: COLORS.white,
-        borderRadius: RADIUS.lg,
-        padding: 14,
-        ...SHADOW.sm,
-        borderWidth: 1,
-        borderColor: COLORS.divider,
-    },
-    noteTitle: {
+
+    subjectName: {
         fontSize: 15,
         fontWeight: '700',
+
         color: COLORS.textPrimary,
+
+        marginBottom: 6,
+    },
+
+    description: {
+        fontSize: 13,
+
+        color: COLORS.textSecondary,
+
+        lineHeight: 20,
+    },
+
+    // ==============================================
+    // NOTE CARD
+    // ==============================================
+
+    noteCard: {
+        backgroundColor: COLORS.white,
+
+        borderRadius: RADIUS.lg,
+
+        padding: 16,
+
+        ...SHADOW.sm,
+
+        borderWidth: 1,
+        borderColor: COLORS.divider,
+    },
+
+    noteHeader: {
+        flexDirection: 'row',
+
+        alignItems: 'center',
+
+        justifyContent: 'space-between',
+
         marginBottom: 8,
     },
-    noteText: {
-        fontSize: 13,
-        color: COLORS.textSecondary,
-        lineHeight: 20,
-        marginBottom: 12,
-    },
-    noteTeacherRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    noteTeacherLabel: {
-        fontSize: 9,
-        fontWeight: '600',
-        color: COLORS.textMuted,
-        letterSpacing: 0.8,
-    },
-    noteTeacherName: {
-        fontSize: 12,
+
+    noteSubject: {
+        flex: 1,
+
+        fontSize: 16,
+
         fontWeight: '700',
+
         color: COLORS.textPrimary,
     },
-    bottomTabBar: {
+
+    // ==============================================
+    // NEW NOTIFICATION
+    // ==============================================
+
+    notificationBadge: {
+        backgroundColor: '#EF4444',
+
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+
+        borderRadius: 10,
+
+        marginLeft: 8,
+    },
+
+    notificationText: {
+        color: COLORS.white,
+
+        fontSize: 9,
+
+        fontWeight: '800',
+    },
+
+    // ==============================================
+    // NOTE DESCRIPTION
+    // ==============================================
+
+    noteDescription: {
+        fontSize: 14,
+
+        color: COLORS.textSecondary,
+
+        lineHeight: 21,
+
+        marginBottom: 14,
+    },
+
+    // ==============================================
+    // TEACHER
+    // ==============================================
+
+    teacherRow: {
         flexDirection: 'row',
-        backgroundColor: COLORS.white,
-        borderTopWidth: 1,
-        borderTopColor: COLORS.border,
-        paddingBottom: Platform.OS === 'ios' ? 20 : 8,
-        paddingTop: 10,
-    },
-    bottomTabItem: {
-        flex: 1,
+
         alignItems: 'center',
-        justifyContent: 'center',
-        gap: 3,
+
+        paddingTop: 10,
+
+        borderTopWidth: 1,
+
+        borderTopColor: COLORS.divider,
     },
-    bottomTabIcon: {
-        fontSize: 18,
-        color: COLORS.textSecondary,
-    },
-    bottomTabIconActive: {
-        color: COLORS.blue,
-    },
-    bottomTabLabel: {
+
+    teacherLabel: {
         fontSize: 10,
-        fontWeight: '500',
-        color: COLORS.textSecondary,
+
+        fontWeight: '600',
+
+        color: COLORS.textMuted,
+
+        marginRight: 5,
     },
-    bottomTabLabelActive: {
-        color: COLORS.blue,
+
+    teacherName: {
+        fontSize: 12,
+
         fontWeight: '700',
+
+        color: COLORS.textPrimary,
     },
+
+    // ==============================================
+    // COMMENT LINK
+    // ==============================================
+
+    commentRow: {
+        flexDirection: 'row',
+
+        alignItems: 'center',
+
+        justifyContent: 'flex-end',
+
+        marginTop: 12,
+    },
+
+    commentLink: {
+        fontSize: 12,
+
+        fontWeight: '700',
+
+        color: COLORS.blue,
+    },
+
+    commentArrow: {
+        fontSize: 16,
+
+        fontWeight: '700',
+
+        color: COLORS.blue,
+
+        marginLeft: 5,
+    },
+
+    // ==============================================
+    // LOADING
+    // ==============================================
+
+    loadingContainer: {
+        flex: 1,
+
+        justifyContent: 'center',
+
+        alignItems: 'center',
+    },
+
+    // ==============================================
+    // EMPTY
+    // ==============================================
+
+    emptyContainer: {
+        flex: 1,
+
+        justifyContent: 'center',
+
+        alignItems: 'center',
+
+        paddingHorizontal: 40,
+    },
+
+    emptyIcon: {
+        fontSize: 40,
+
+        marginBottom: 12,
+    },
+
+    emptyTitle: {
+        fontSize: 18,
+
+        fontWeight: '700',
+
+        color: COLORS.textPrimary,
+
+        marginBottom: 6,
+    },
+
+    emptyText: {
+        fontSize: 13,
+
+        color: COLORS.textSecondary,
+
+        textAlign: 'center',
+
+        lineHeight: 20,
+    },
+
 });

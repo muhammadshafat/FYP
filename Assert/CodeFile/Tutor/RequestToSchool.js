@@ -1,0 +1,520 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Modal,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import {
+  getTutorRequestClasses,
+  getTutorRequestSchools,
+  getTutorRequestSubjects,
+  submitTutorCourseRequest,
+} from '../../services/api';
+
+function OptionPicker({ label, placeholder, value, options, onSelect, disabled }) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <>
+      <Text style={styles.label}>{label}</Text>
+      <TouchableOpacity
+        accessibilityRole="button"
+        disabled={disabled}
+        onPress={() => setVisible(true)}
+        style={[styles.picker, disabled && styles.disabledPicker]}
+      >
+        <Text style={value ? styles.pickerValue : styles.pickerPlaceholder}>
+          {value || placeholder}
+        </Text>
+        <Text style={styles.chevron}>⌄</Text>
+      </TouchableOpacity>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVisible(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.modalOverlay}
+          onPress={() => setVisible(false)}
+        >
+          <View style={styles.optionSheet}>
+            <Text style={styles.optionTitle}>{label}</Text>
+            {options.length ? (
+              <FlatList
+                data={options}
+                keyExtractor={(item) => String(item.id)}
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => (
+                  <TouchableOpacity
+                    style={styles.optionRow}
+                    onPress={() => {
+                      onSelect(item);
+                      setVisible(false);
+                    }}
+                  >
+                    <Text style={styles.optionText}>{item.label}</Text>
+                    {value === item.label ? (
+                      <Text style={styles.selectedMark}>✓</Text>
+                    ) : null}
+                  </TouchableOpacity>
+                )}
+              />
+            ) : (
+              <Text style={styles.noOptions}>No options available.</Text>
+            )}
+            <TouchableOpacity
+              style={styles.modalClose}
+              onPress={() => setVisible(false)}
+            >
+              <Text style={styles.modalCloseText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </>
+  );
+}
+
+export default function RequestToSchool({ navigation, route }) {
+  const tutor = route?.params?.tutor || {};
+  const tutorId = Number(tutor.id ?? tutor.tuid ?? 0);
+
+  const [schools, setSchools] = useState([]);
+  const [selectedSchool, setSelectedSchool] = useState(null);
+  const [classes, setClasses] = useState([]);
+  const [selectedClass, setSelectedClass] = useState(null);
+  const [subjects, setSubjects] = useState([]);
+  const [selectedCourses, setSelectedCourses] = useState([]);
+  const [offerings, setOfferings] = useState([]);
+  const [loadingSchools, setLoadingSchools] = useState(true);
+  const [loadingClasses, setLoadingClasses] = useState(false);
+  const [loadingSubjects, setLoadingSubjects] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getTutorRequestSchools()
+      .then((res) => {
+        const rows = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data?.data)
+            ? res.data.data
+            : [];
+        const uniqueSchools = new Map();
+        rows.forEach((row) => {
+          const id = Number(row?.schoolId ?? row?.SchoolId ?? row?.pid ?? row?.Pid);
+          const name = row?.name ?? row?.Name ?? row?.school ?? row?.School;
+          const cleanedName = typeof name === 'string' ? name.trim() : '';
+          if (id > 0 && cleanedName) {
+            const key = cleanedName.toLocaleLowerCase();
+            if (!uniqueSchools.has(key)) uniqueSchools.set(key, { id, label: cleanedName, schoolId: id });
+          }
+        });
+        if (active) {
+          setSchools(Array.from(uniqueSchools.values()));
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          Alert.alert(
+            'Could not load schools',
+            error?.response?.data?.message || 'Please check your connection and try again.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingSchools(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSchoolSelect = async (school) => {
+    setSelectedSchool(school);
+    setClasses([]);
+    setSelectedClass(null);
+    setSubjects([]);
+    setSelectedCourses([]);
+    setOfferings([]);
+    setLoadingClasses(true);
+    try {
+      const res = await getTutorRequestClasses(school.schoolId);
+      const rows = Array.isArray(res.data) ? res.data : [];
+      setClasses(rows.map((item) => {
+        const id = item.cid ?? item.Cid;
+        const name = item.cname ?? item.Cname ?? `Class ${id}`;
+        const section = item.section ?? item.Section;
+        return {
+          id,
+          classId: Number(id),
+          label: section ? `${name} - ${section}` : name,
+        };
+      }));
+    } catch (error) {
+      Alert.alert(
+        'Could not load classes',
+        error?.response?.data?.message || 'Please try selecting the school again.'
+      );
+    } finally {
+      setLoadingClasses(false);
+    }
+  };
+
+  const handleClassSelect = async (classOption) => {
+    setSelectedClass(classOption);
+    setSubjects([]);
+    setSelectedCourses([]);
+    setLoadingSubjects(true);
+    try {
+      const res = await getTutorRequestSubjects(classOption.classId);
+      const rows = Array.isArray(res.data) ? res.data : [];
+      setSubjects(rows.map((item) => {
+        const id = item.sid ?? item.Sid;
+        return { id: Number(id), label: item.sname ?? item.Sname ?? `Subject ${id}` };
+      }));
+    } catch (error) {
+      Alert.alert(
+        'Could not load subjects',
+        error?.response?.data?.message || 'Please try selecting the class again.'
+      );
+    } finally {
+      setLoadingSubjects(false);
+    }
+  };
+
+  const toggleSubject = (subject) => {
+    setSelectedCourses((current) => {
+      const exists = current.some((course) => course.subjectId === subject.id);
+      return exists
+        ? current.filter((course) => course.subjectId !== subject.id)
+        : [...current, { subjectId: subject.id, subjectName: subject.label, feePerMonth: '' }];
+    });
+  };
+
+  const updateMonthlyFee = (subjectId, feePerMonth) => {
+    setSelectedCourses((current) =>
+      current.map((course) =>
+        course.subjectId === subjectId ? { ...course, feePerMonth } : course
+      )
+    );
+  };
+
+  const addClassOffering = () => {
+    if (!selectedClass) {
+      Alert.alert('Select a class', 'Choose a class before adding courses.');
+      return;
+    }
+    if (!selectedCourses.length) {
+      Alert.alert('Select a course', 'Choose at least one subject for this class.');
+      return;
+    }
+    if (selectedCourses.some((course) => {
+      const fee = Number(course.feePerMonth);
+      return !course.feePerMonth || !Number.isFinite(fee) || fee <= 0;
+    })) {
+      Alert.alert('Monthly fee required', 'Enter a monthly fee greater than zero for every selected subject.');
+      return;
+    }
+    if (offerings.some((offering) => offering.classId === selectedClass.classId)) {
+      Alert.alert('Class already added', 'Remove the existing class entry before adding it again.');
+      return;
+    }
+
+    setOfferings((current) => [
+      ...current,
+      {
+        classId: selectedClass.classId,
+        className: selectedClass.label,
+        courses: selectedCourses.map((course) => ({
+          ...course,
+          feePerMonth: Number(course.feePerMonth),
+        })),
+      },
+    ]);
+    setSelectedClass(null);
+    setSubjects([]);
+    setSelectedCourses([]);
+  };
+
+  const submitRequest = async () => {
+    if (!tutorId) {
+      Alert.alert('Tutor profile missing', 'Please sign in again before submitting a school request.');
+      return;
+    }
+    if (!selectedSchool || !offerings.length) {
+      Alert.alert('Request is incomplete', 'Select a school and add at least one class with courses.');
+      return;
+    }
+
+    const payload = {
+      tutorId,
+      schoolId: selectedSchool.schoolId,
+      school: selectedSchool.label,
+      courses: offerings.flatMap((offering) =>
+        offering.courses.map((course) => ({
+          classId: offering.classId,
+          subjectId: course.subjectId,
+          feePerMonth: course.feePerMonth,
+        }))
+      ),
+    };
+
+    setSubmitting(true);
+    try {
+      await submitTutorCourseRequest(payload);
+      Alert.alert('Request submitted', 'Your school course request was sent successfully.', [
+        { text: 'OK', onPress: () => navigation.goBack() },
+      ]);
+    } catch (error) {
+      const responseMessage = error?.response?.data?.message || error?.response?.data;
+      Alert.alert(
+        'Could not submit request',
+        typeof responseMessage === 'string'
+          ? responseMessage
+          : 'Please check your connection and try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const classOptions = classes.map((item) => ({ id: item.id, label: item.label, classId: item.classId }));
+  const selectedCourseIds = new Set(selectedCourses.map((course) => course.subjectId));
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          onPress={() => navigation.goBack()}
+          style={styles.backButton}
+        >
+          <Text style={styles.backButtonText}>‹</Text>
+        </TouchableOpacity>
+        <Text style={styles.title}>Request to School</Text>
+        <View style={styles.headerSpacer} />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.intro}>Choose the school and courses you want to offer.</Text>
+
+        <View style={styles.fieldGroup}>
+          {loadingSchools ? (
+            <View style={styles.loadingRow}>
+              <ActivityIndicator color="#2563EB" />
+              <Text style={styles.mutedText}>Loading schools…</Text>
+            </View>
+          ) : (
+            <OptionPicker
+              label="School"
+              placeholder="Select a school"
+              value={selectedSchool?.label}
+              options={schools}
+              onSelect={handleSchoolSelect}
+            />
+          )}
+        </View>
+
+        {selectedSchool ? (
+          <View style={styles.fieldGroup}>
+            {loadingClasses ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator color="#2563EB" />
+                <Text style={styles.mutedText}>Loading classes…</Text>
+              </View>
+            ) : (
+              <OptionPicker
+                label="Class"
+                placeholder="Select a class"
+                value={selectedClass?.label}
+                options={classOptions}
+                onSelect={handleClassSelect}
+                disabled={!classes.length}
+              />
+            )}
+            {!loadingClasses && !classes.length ? (
+              <Text style={styles.helperText}>No classes are linked to this school yet.</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {selectedClass ? (
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Subjects for {selectedClass.label}</Text>
+            {loadingSubjects ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator color="#2563EB" />
+                <Text style={styles.mutedText}>Loading subjects…</Text>
+              </View>
+            ) : subjects.length ? (
+              subjects.map((subject) => {
+                const selected = selectedCourseIds.has(subject.id);
+                const course = selectedCourses.find((item) => item.subjectId === subject.id);
+                return (
+                  <View key={subject.id} style={styles.subjectCard}>
+                    <TouchableOpacity
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: selected }}
+                      style={styles.subjectSelectRow}
+                      onPress={() => toggleSubject(subject)}
+                    >
+                      <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
+                        {selected ? <Text style={styles.checkboxTick}>✓</Text> : null}
+                      </View>
+                      <Text style={styles.subjectName}>{subject.label}</Text>
+                    </TouchableOpacity>
+                    {selected ? (
+                      <View style={styles.feeRow}>
+                        <Text style={styles.feeLabel}>Monthly fee</Text>
+                        <TextInput
+                          style={styles.feeInput}
+                          value={course?.feePerMonth || ''}
+                          onChangeText={(value) => updateMonthlyFee(subject.id, value.replace(/[^\d.]/g, ''))}
+                          placeholder="0.00"
+                          keyboardType="decimal-pad"
+                          maxLength={10}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })
+            ) : (
+              <Text style={styles.helperText}>No subjects are assigned to this class yet.</Text>
+            )}
+            {subjects.length > 0 ? (
+              <TouchableOpacity style={styles.addClassButton} onPress={addClassOffering}>
+                <Text style={styles.addClassButtonText}>Add this class to request</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {offerings.length ? (
+          <View style={styles.offeringsSection}>
+            <Text style={styles.sectionTitle}>Classes in this request</Text>
+            {offerings.map((offering) => (
+              <View key={offering.classId} style={styles.offeringCard}>
+                <View style={styles.offeringHeader}>
+                  <Text style={styles.offeringTitle}>{offering.className}</Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${offering.className}`}
+                    onPress={() => setOfferings((current) => current.filter((item) => item.classId !== offering.classId))}
+                  >
+                    <Text style={styles.removeText}>Remove</Text>
+                  </TouchableOpacity>
+                </View>
+                {offering.courses.map((course) => (
+                  <View key={course.subjectId} style={styles.offeringCourseRow}>
+                    <Text style={styles.offeringCourseName}>{course.subjectName}</Text>
+                    <Text style={styles.offeringFee}>PKR {course.feePerMonth.toFixed(2)} / month</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </ScrollView>
+
+      <View style={styles.footer}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          disabled={submitting || !offerings.length}
+          style={[styles.submitButton, (!offerings.length || submitting) && styles.submitDisabled]}
+          onPress={submitRequest}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.submitButtonText}>Send request to school</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F4F7FB' },
+  header: {
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  backButton: { width: 40, height: 40, alignItems: 'flex-start', justifyContent: 'center' },
+  backButtonText: { color: '#2563EB', fontSize: 34, lineHeight: 38 },
+  title: { flex: 1, color: '#0F172A', fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  headerSpacer: { width: 40 },
+  content: { padding: 18, paddingBottom: 28 },
+  intro: { color: '#64748B', fontSize: 14, lineHeight: 20, marginBottom: 20 },
+  fieldGroup: { marginBottom: 20 },
+  label: { color: '#0F172A', fontSize: 14, fontWeight: '700', marginBottom: 8 },
+  picker: {
+    minHeight: 50,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  disabledPicker: { opacity: 0.55 },
+  pickerValue: { color: '#0F172A', fontSize: 14, fontWeight: '600' },
+  pickerPlaceholder: { color: '#94A3B8', fontSize: 14 },
+  chevron: { color: '#64748B', fontSize: 21 },
+  helperText: { color: '#64748B', fontSize: 12, marginTop: 8 },
+  loadingRow: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  mutedText: { color: '#64748B', fontSize: 13 },
+  modalOverlay: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(15,23,42,0.45)' },
+  optionSheet: { maxHeight: '75%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16 },
+  optionTitle: { color: '#0F172A', fontSize: 16, fontWeight: '700', marginBottom: 8 },
+  optionRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  optionText: { color: '#1E293B', fontSize: 14 },
+  selectedMark: { color: '#2563EB', fontSize: 18, fontWeight: '700' },
+  noOptions: { color: '#64748B', paddingVertical: 18 },
+  modalClose: { alignItems: 'center', paddingVertical: 12, marginTop: 6 },
+  modalCloseText: { color: '#2563EB', fontWeight: '700' },
+  subjectCard: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 12, marginBottom: 9 },
+  subjectSelectRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 28 },
+  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: '#94A3B8', alignItems: 'center', justifyContent: 'center' },
+  checkboxSelected: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  checkboxTick: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  subjectName: { flex: 1, color: '#0F172A', fontSize: 14, fontWeight: '600' },
+  feeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  feeLabel: { color: '#64748B', fontSize: 12, fontWeight: '600' },
+  feeInput: { width: 118, height: 40, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 9, paddingHorizontal: 10, color: '#0F172A', textAlign: 'right' },
+  addClassButton: { alignItems: 'center', padding: 13, borderRadius: 11, borderWidth: 1, borderColor: '#2563EB', marginTop: 4 },
+  addClassButtonText: { color: '#2563EB', fontSize: 14, fontWeight: '700' },
+  offeringsSection: { marginTop: 4 },
+  sectionTitle: { color: '#0F172A', fontSize: 16, fontWeight: '700', marginBottom: 10 },
+  offeringCard: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 13, borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 9 },
+  offeringHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8, marginBottom: 4, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  offeringTitle: { color: '#0F172A', fontSize: 14, fontWeight: '700', flex: 1 },
+  removeText: { color: '#DC2626', fontSize: 12, fontWeight: '600', paddingLeft: 10 },
+  offeringCourseRow: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 6, gap: 8 },
+  offeringCourseName: { color: '#475569', fontSize: 12, flex: 1 },
+  offeringFee: { color: '#15803D', fontSize: 12, fontWeight: '600' },
+  footer: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 16, backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E2E8F0' },
+  submitButton: { minHeight: 50, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2563EB', borderRadius: 12 },
+  submitDisabled: { opacity: 0.5 },
+  submitButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+});

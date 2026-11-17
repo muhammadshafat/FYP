@@ -73,3 +73,8 @@ yarn-error.log
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+node_modules/
+ios/Pods/
+ios/build/
+ios/FYP 2/
+ios/frontendproject.zip

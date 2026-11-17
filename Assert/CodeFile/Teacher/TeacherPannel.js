@@ -55,17 +55,31 @@ export default function TeacherPanelScreen({ navigation, route }) {
 
             {/* ── Header ── */}
             <View style={styles.header}>
-                <TouchableOpacity
-                    style={styles.backBtn}
-                    onPress={() => navigation?.goBack()}
-                >
-                    <Text style={styles.backIcon}>‹</Text>
+                
+                   
+                
+                
                     <Text style={styles.backText}> Teacher Panel</Text>
-                </TouchableOpacity>
+                
 
-                <TouchableOpacity>
-                    <Text style={styles.bellIcon}>🔔</Text>
-                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() =>
+                          navigation.reset({
+                              index: 0,
+                              routes: [{ name: 'Login' }],
+                          })
+                      }
+                  >
+                      <Text
+                          style={{
+                              color: '#DC2626',
+                              fontSize: 14,
+                              fontWeight: 'bold',
+                          }}
+                      >
+                          Logout
+                      </Text>
+                  </TouchableOpacity>
             </View>
 
             {/* ── Pink divider ── */}

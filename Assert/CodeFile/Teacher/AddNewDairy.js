@@ -1,10 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import {
-    getTeacherClasses,
-    getTeacherSubjects,
-    getClassStudents,
-    addDiary, addNoteDiary
-} from '../../services/api';
+
+import React, { useState, useEffect, useRef } from 'react';
 
 import {
     View,
@@ -16,9 +11,19 @@ import {
     TextInput,
     ScrollView,
     KeyboardAvoidingView,
+    ActivityIndicator,
+    Platform,
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import {
+    getTeacherClasses,
+    getTeacherSubjects,
+    getClassStudents,
+    addDiary,
+    addNoteDiary,
+} from '../../services/api';
 
 const BLUE = '#2979FF';
 const BLUE_LIGHT = '#E8F0FE';
@@ -28,85 +33,172 @@ const TEXT_MID = '#5A6478';
 const TEXT_LIGHT = '#9AA3B2';
 const WHITE = '#FFFFFF';
 
-/* ───────── Dropdown Styles ───────── */
-const dd = StyleSheet.create({
-    wrapper: { marginBottom: 18 },
-    label: { fontSize: 13, fontWeight: '600', color: TEXT_DARK, marginBottom: 7 },
-    box: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        borderWidth: 1.5,
-        borderColor: GRAY_BORDER,
-        borderRadius: 12,
-        paddingHorizontal: 14,
-        height: 50,
-        backgroundColor: WHITE,
-    },
-    boxOpen: { borderColor: BLUE },
-    value: { fontSize: 14, color: TEXT_DARK },
-    placeholder: { color: TEXT_LIGHT },
-    chevron: { fontSize: 11, color: TEXT_MID },
-    menu: {
-        borderWidth: 1.5,
-        borderColor: BLUE,
-        borderRadius: 12,
-        marginTop: 4,
-        backgroundColor: WHITE,
-    },
-    item: {
-        padding: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: GRAY_BORDER,
-    },
-    itemActive: { backgroundColor: BLUE_LIGHT },
-    itemText: { color: TEXT_DARK },
-});
+const STUDENT_LIST_MAX_HEIGHT = 320;
 
-/* ───────── Dropdown Component ───────── */
-const Dropdown = ({ label, placeholder, value, options = [], onSelect, labelKey, valueKey }) => {
-    const [open, setOpen] = useState(false);
+// ERROR MESSAGE
+const getErrorMessage = (error) => {
 
-    return (
-        <View style={dd.wrapper}>
-            <Text style={dd.label}>{label}</Text>
+    const status = error?.response?.status;
+    const data = error?.response?.data;
+
+    if (!error?.response) {
+        return `No response from server (${error?.message || 'network error'}). Check API address.`;
+    }
+
+    let detail = '';
+
+    if (typeof data === 'string') {
+        detail = data;
+    } else if (data?.errors && typeof data.errors === 'object') {
+        detail = Object.entries(data.errors)
+            .map(([field, msgs]) =>
+                `${field}: ${[].concat(msgs).join(', ')}`
+            )
+            .join('\n');
+    } else if (data?.message || data?.title || data?.error) {
+        detail = data.message || data.title || data.error;
+    }
+
+    return `Error ${status}${detail ? `\n${detail}` : ''}`;
+};
+
+
+// REUSABLE SELECT LIST
+const SelectList = ({
+    label,
+    options = [],
+    value,
+    onSelect,
+    labelKey,
+    valueKey,
+    multiSelect = false,
+    emptyText = 'No data found',
+    loading = false,
+    maxHeight,
+    headerRight,
+    footerText,
+}) => {
+
+    const isActive = (option) => {
+
+        if (multiSelect) {
+            return (value || []).some(
+                item => item[valueKey] === option[valueKey]
+            );
+        }
+
+        return value?.[valueKey] === option?.[valueKey];
+    };
+
+    const getOptionLabel = (option) => {
+
+        // DISPLAY CLASS NAME WITH SECTION
+        if (labelKey === 'cname') {
+            return `${option.cname || 'Class'} (${option.section || 'No Section'})`;
+        }
+
+        return option[labelKey] || '';
+    };
+
+    const items = options.map((option, index) => {
+
+        const active = isActive(option);
+
+        return (
 
             <TouchableOpacity
-                style={[dd.box, open && dd.boxOpen]}
-                onPress={() => setOpen(!open)}
+                key={String(option[valueKey])}
+                style={[
+                    styles.listItem,
+                    active && styles.activeItem,
+                    index === options.length - 1 && styles.lastItem,
+                ]}
+                onPress={() => onSelect(option)}
+                activeOpacity={0.7}
             >
-                <Text style={!value ? dd.placeholder : dd.value}>
-                    {value ? value?.[labelKey] : placeholder}
-                </Text>
-                <Text style={dd.chevron}>{open ? '▲' : '▼'}</Text>
-            </TouchableOpacity>
 
-            {open && (
-                <View style={dd.menu}>
-                    {options.length === 0 ? (
-                        <Text style={{ padding: 10, color: TEXT_LIGHT }}>No data found</Text>
-                    ) : (
-                        options.map((opt) => (
-                            <TouchableOpacity
-                                key={String(opt?.[valueKey])}
-                                style={[
-                                    dd.item,
-                                    value?.[valueKey] === opt?.[valueKey] && dd.itemActive
-                                ]}
-                                onPress={() => {
-                                    onSelect(opt);
-                                    setOpen(false);
-                                }}
-                            >
-                                <Text style={dd.itemText}>{opt?.[labelKey]}</Text>
-                            </TouchableOpacity>
-                        ))
+                <Text
+                    style={[
+                        styles.itemText,
+                        active && styles.activeItemText,
+                    ]}
+                >
+                    {getOptionLabel(option)}
+                </Text>
+
+                <View
+                    style={[
+                        styles.selectionCircle,
+                        active && styles.selectionActive,
+                        multiSelect && styles.checkbox,
+                    ]}
+                >
+                    {active && (
+                        <Text style={styles.checkMark}>✓</Text>
                     )}
                 </View>
-            )}
+
+            </TouchableOpacity>
+        );
+    });
+
+    return (
+
+        <View style={styles.section}>
+
+            <View style={styles.sectionHeader}>
+
+                <Text style={styles.sectionTitle}>
+                    {label}
+                </Text>
+
+                {headerRight}
+
+            </View>
+
+            <View style={styles.listContainer}>
+
+                {loading ? (
+
+                    <ActivityIndicator
+                        color={BLUE}
+                        style={styles.loader}
+                    />
+
+                ) : options.length === 0 ? (
+
+                    <Text style={styles.emptyText}>
+                        {emptyText}
+                    </Text>
+
+                ) : maxHeight ? (
+
+                    <ScrollView
+                        style={{ maxHeight }}
+                        nestedScrollEnabled
+                        keyboardShouldPersistTaps="handled"
+                    >
+                        {items}
+                    </ScrollView>
+
+                ) : (
+
+                    items
+
+                )}
+
+            </View>
+
+            {footerText ? (
+                <Text style={styles.footerText}>
+                    {footerText}
+                </Text>
+            ) : null}
+
         </View>
     );
 };
+
 
 const AddNewDiaryScreen = ({ navigation, route }) => {
 
@@ -119,257 +211,815 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
     const [selectedClass, setSelectedClass] = useState(null);
     const [selectedSubject, setSelectedSubject] = useState(null);
-    const [selectedStudent, setSelectedStudent] = useState(null);
+    const [selectedStudents, setSelectedStudents] = useState([]);
 
     const [category, setCategory] = useState('HomeWork');
     const [description, setDescription] = useState('');
 
-    /* ───── LOAD CLASSES ───── */
+    const [loadingClasses, setLoadingClasses] = useState(false);
+    const [loadingClassData, setLoadingClassData] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+
+    const latestClassRef = useRef(null);
+    const submittingRef = useRef(false);
+    const mountedRef = useRef(true);
+
     useEffect(() => {
+
+        mountedRef.current = true;
+
+        return () => {
+            mountedRef.current = false;
+        };
+
+    }, []);
+
+
+    // LOAD TEACHER CLASSES
+    useEffect(() => {
+
+        if (!tid) return;
+
+        let cancelled = false;
+
         const loadClasses = async () => {
+
             try {
+
+                setLoadingClasses(true);
+
                 const res = await getTeacherClasses(tid);
 
+                if (cancelled) return;
+
+                // STORE CLASS NAME, SECTION AND CID
                 setClasses(
                     (res?.data || []).map(c => ({
-                        cid: c.cid,
-                        cname: c.cname
+                        cid: Number(c.cid),
+                        cname: c.cname,
+                        section: c.section,
+                        schoolId: c.schoolId,
                     }))
                 );
-            } catch {
-                Alert.alert("Error", "Failed to load classes");
+
+            } catch (error) {
+
+                console.log(
+                    'Classes error:',
+                    error?.response?.data || error.message
+                );
+
+                if (!cancelled) {
+                    Alert.alert(
+                        'Could not load classes',
+                        'Check your connection and try again.'
+                    );
+                }
+
+            } finally {
+
+                if (!cancelled) {
+                    setLoadingClasses(false);
+                }
+
             }
         };
 
-        if (tid) loadClasses();
+        loadClasses();
+
+        return () => {
+            cancelled = true;
+        };
+
     }, [tid]);
 
-    /* ───── CLASS SELECT ───── */
+
+    // CLASS SELECTION
     const handleClassSelect = async (cls) => {
+
+        latestClassRef.current = cls.cid;
+
         setSelectedClass(cls);
         setSelectedSubject(null);
-        setSelectedStudent(null);
+        setSelectedStudents([]);
 
         setSubjects([]);
         setStudents([]);
 
         try {
-            // Subjects
-            const subRes = await getTeacherSubjects(tid, cls.cid);
 
-            setSubjects(
-                (subRes?.data || []).map(s => ({
-                    sid: s.sid,
-                    sname: s.sname
-                }))
-            );
+            setLoadingClassData(true);
 
-            // Students
-            const stuRes = await getClassStudents(cls.cid);
+            const [subResult, stuResult] = await Promise.allSettled([
+                getTeacherSubjects(tid, cls.cid),
+                getClassStudents(cls.cid),
+            ]);
 
-            setStudents(
-                (stuRes?.data || []).map(s => ({
-                    sid: s.sid,
-                    sname: s.sname
-                }))
-            );
+            if (
+                !mountedRef.current ||
+                latestClassRef.current !== cls.cid
+            ) {
+                return;
+            }
 
-        } catch {
-            Alert.alert("Error", "Failed to load class data");
+            const failedParts = [];
+
+            const isNotFound = (result) =>
+                result.status === 'rejected' &&
+                result.reason?.response?.status === 404;
+
+
+            // SUBJECTS
+            if (isNotFound(subResult)) {
+
+                setSubjects([]);
+
+            } else if (subResult.status === 'fulfilled') {
+
+                setSubjects(
+                    (subResult.value?.data || []).map(s => ({
+                        sid: Number(s.sid),
+                        sname: s.sname,
+                    }))
+                );
+
+            } else {
+
+                failedParts.push('subjects');
+
+                console.log(
+                    'Subjects error:',
+                    subResult.reason?.response?.data ||
+                    subResult.reason?.message
+                );
+
+            }
+
+
+            // STUDENTS
+            if (isNotFound(stuResult)) {
+
+                setStudents([]);
+
+            } else if (stuResult.status === 'fulfilled') {
+
+                setStudents(
+                    (stuResult.value?.data || []).map(s => ({
+                        sid: Number(s.sid),
+                        sname: s.sname,
+                    }))
+                );
+
+            } else {
+
+                failedParts.push('students');
+
+                console.log(
+                    'Students error:',
+                    stuResult.reason?.response?.data ||
+                    stuResult.reason?.message
+                );
+
+            }
+
+            if (failedParts.length > 0) {
+
+                Alert.alert(
+                    'Could not load class data',
+                    `Failed to load ${failedParts.join(' and ')}. Tap the class again to retry.`
+                );
+
+            }
+
+        } finally {
+
+            if (
+                mountedRef.current &&
+                latestClassRef.current === cls.cid
+            ) {
+                setLoadingClassData(false);
+            }
+
         }
     };
 
-    /* ───── VALIDATION ───── */
-    const isValid =
+
+    // MULTIPLE STUDENT SELECTION
+    const handleStudentSelect = (student) => {
+
+        setSelectedStudents(previous => {
+
+            const alreadySelected = previous.some(
+                item => item.sid === student.sid
+            );
+
+            if (alreadySelected) {
+                return previous.filter(
+                    item => item.sid !== student.sid
+                );
+            }
+
+            return [...previous, student];
+
+        });
+    };
+
+
+    const allSelected =
+        students.length > 0 &&
+        selectedStudents.length === students.length;
+
+
+    const handleToggleAllStudents = () => {
+
+        setSelectedStudents(
+            allSelected ? [] : [...students]
+        );
+
+    };
+
+
+    // VALIDATION
+    const isValid = Boolean(
         selectedClass &&
         selectedSubject &&
         description.trim().length > 0 &&
-        category &&
-        (category === "HomeWork" || selectedStudent);
+        (category === 'HomeWork' || selectedStudents.length > 0)
+    );
 
-    /* ───── SUBMIT ───── */
+
+    // SUBMIT
     const handleSubmit = async () => {
+
+        if (submittingRef.current) return;
+
         if (!isValid) {
-            Alert.alert("Error", "Fill all fields");
+
+            Alert.alert(
+                'Missing information',
+                'Select a class, a subject, and add a description. For notes, select at least one student.'
+            );
+
             return;
         }
 
+        submittingRef.current = true;
+        setSubmitting(true);
+
         try {
 
-            // ───────── HOMEWORK API ─────────
-            if (category === "HomeWork") {
+            const trimmedDescription = description.trim();
 
-                const res = await addDiary({
+            // HOMEWORK
+            if (category === 'HomeWork') {
+
+                await addDiary({
                     tid,
-                    cid: selectedClass.cid,
-                    sid: selectedSubject.sid,
-                    description: description.trim(),
-                    category: "Homework"
+                    cid: Number(selectedClass.cid),
+                    sid: Number(selectedSubject.sid),
+                    sid_Student: 0,
+                    description: trimmedDescription,
+                    category: 'HomeWork',
                 });
 
-                Alert.alert("Success", "Homework added successfully!");
+                Alert.alert(
+                    'Saved',
+                    'Homework added successfully.'
+                );
+
+                navigation.goBack();
+
+                return;
             }
 
-            // ───────── NOTE API ─────────
-            if (category === "Note") {
 
-                if (!selectedStudent) {
-                    Alert.alert("Error", "Select a student");
-                    return;
+            // NOTES FOR SELECTED STUDENTS
+            const results = await Promise.allSettled(
+
+                selectedStudents.map(student =>
+
+                    addNoteDiary({
+                        tid,
+                        cid: Number(selectedClass.cid),
+                        sid: Number(selectedSubject.sid),
+                        sid_Student: Number(student.sid),
+                        description: trimmedDescription,
+                        category: 'Note',
+                    })
+
+                )
+
+            );
+
+
+            const failed = selectedStudents.filter(
+                (_, index) => results[index].status === 'rejected'
+            );
+
+
+            if (failed.length === 0) {
+
+                Alert.alert(
+                    'Saved',
+                    `Note added for ${selectedStudents.length} student(s).`
+                );
+
+                navigation.goBack();
+
+                return;
+            }
+
+
+            const firstError = results.find(
+                r => r.status === 'rejected'
+            )?.reason;
+
+
+            results.forEach(result => {
+
+                if (result.status === 'rejected') {
+
+                    console.log(
+                        'Note error:',
+                        result.reason?.response?.status,
+                        result.reason?.response?.data ||
+                        result.reason?.message
+                    );
+
                 }
 
-                const res = await addNoteDiary({
-                    tid,
-                    cid: selectedClass.cid,
-                    sid: selectedSubject.sid,
-                    sid_Student: selectedStudent.sid,   // 🔥 FIXED
-                    description: description.trim(),
-                    category: "Note"
-                });
+            });
 
-                Alert.alert("Success", "Note added successfully!");
+
+            if (mountedRef.current) {
+                setSelectedStudents(failed);
             }
 
-            navigation.goBack();
+            const savedCount = selectedStudents.length - failed.length;
 
-        } catch (e) {
-            console.log(e?.response?.data || e.message);
-            Alert.alert("Error", "Submit failed");
+            Alert.alert(
+                savedCount > 0 ? 'Partially saved' : 'Could not save',
+
+                savedCount > 0
+                    ? `${savedCount} saved, ${failed.length} failed. Failed students remain selected.`
+                    : `No notes were saved.\n${getErrorMessage(firstError)}`
+            );
+
+        } catch (error) {
+
+            console.log(
+                'Submit error:',
+                error?.response?.data || error.message
+            );
+
+            Alert.alert(
+                'Could not save',
+                getErrorMessage(error)
+            );
+
+        } finally {
+
+            submittingRef.current = false;
+
+            if (mountedRef.current) {
+                setSubmitting(false);
+            }
+
         }
+
     };
 
+
     return (
-        <SafeAreaView style={s.safe}>
+
+        <SafeAreaView style={styles.safe}>
+
             <StatusBar barStyle="dark-content" />
 
-            <KeyboardAvoidingView style={{ flex: 1 }}>
-                <ScrollView contentContainerStyle={s.scrollContent}>
+            <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            >
 
-                    {/* CLASS */}
-                    <Dropdown
-                        label="Select Class"
-                        placeholder="Choose Class"
-                        value={selectedClass}
+                <ScrollView
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                >
+
+                    <Text style={styles.heading}>
+                        Add New Diary
+                    </Text>
+
+
+                    {/* HOMEWORK AND NOTE BUTTONS */}
+
+                    <View style={styles.categoryContainer}>
+
+                        <TouchableOpacity
+                            style={[
+                                styles.categoryButton,
+                                category === 'HomeWork' &&
+                                styles.categoryActive,
+                            ]}
+                            onPress={() => setCategory('HomeWork')}
+                            disabled={submitting}
+                        >
+
+                            <Text
+                                style={[
+                                    styles.categoryText,
+                                    category === 'HomeWork' &&
+                                    styles.categoryTextActive,
+                                ]}
+                            >
+                                Homework
+                            </Text>
+
+                        </TouchableOpacity>
+
+
+                        <TouchableOpacity
+                            style={[
+                                styles.categoryButton,
+                                category === 'Note' &&
+                                styles.categoryActive,
+                            ]}
+                            onPress={() => setCategory('Note')}
+                            disabled={submitting}
+                        >
+
+                            <Text
+                                style={[
+                                    styles.categoryText,
+                                    category === 'Note' &&
+                                    styles.categoryTextActive,
+                                ]}
+                            >
+                                Note
+                            </Text>
+
+                        </TouchableOpacity>
+
+                    </View>
+
+
+                    {/* CLASS LIST */}
+
+                    <SelectList
+                        label="Select Class (One only)"
                         options={classes}
+                        value={selectedClass}
                         onSelect={handleClassSelect}
                         labelKey="cname"
                         valueKey="cid"
+                        loading={loadingClasses}
+                        emptyText="No classes found"
                     />
 
-                    {/* SUBJECT */}
-                    <Dropdown
-                        label="Select Subject"
-                        placeholder="Choose Subject"
-                        value={selectedSubject}
-                        options={subjects}
-                        onSelect={setSelectedSubject}
-                        labelKey="sname"
-                        valueKey="sid"
-                    />
 
-                    {/* STUDENT ONLY FOR NOTE */}
-                    {category === 'Note' && (
-                        <Dropdown
-                            label="Select Student"
-                            placeholder="Choose Student"
-                            value={selectedStudent}
-                            options={students}
-                            onSelect={setSelectedStudent}
-                            labelKey="sname"
-                            valueKey="sid"
-                        />
+                    {/* SELECTED CLASS DISPLAY */}
+
+                    {selectedClass && (
+
+                        <View style={styles.selectedClassBox}>
+
+                            <Text style={styles.selectedClassLabel}>
+                                Selected Class
+                            </Text>
+
+                            <Text style={styles.selectedClassName}>
+                                {selectedClass.cname} ({selectedClass.section || 'No Section'})
+                            </Text>
+
+                        </View>
+
                     )}
 
-                    {/* SWITCH */}
-                    <View style={ui.switchContainer}>
-                        {['HomeWork', 'Note'].map(type => (
-                            <TouchableOpacity
-                                key={type}
-                                style={[ui.switchBtn, category === type && ui.switchActive]}
-                                onPress={() => setCategory(type)}
-                            >
-                                <Text style={[ui.switchText, category === type && ui.switchTextActive]}>
-                                    {type}
-                                </Text>
-                            </TouchableOpacity>
-                        ))}
-                    </View>
+
+                    {/* SUBJECT LIST */}
+
+                    {selectedClass && (
+
+                        <SelectList
+                            label="Select Subject (One only)"
+                            options={subjects}
+                            value={selectedSubject}
+                            onSelect={setSelectedSubject}
+                            labelKey="sname"
+                            valueKey="sid"
+                            loading={loadingClassData}
+                            emptyText="No subjects found"
+                        />
+
+                    )}
+
+
+                    {/* STUDENT LIST FOR NOTE */}
+
+                    {category === 'Note' && selectedClass && (
+
+                        <SelectList
+                            label="Select Students (Multiple allowed)"
+                            options={students}
+                            value={selectedStudents}
+                            onSelect={handleStudentSelect}
+                            labelKey="sname"
+                            valueKey="sid"
+                            multiSelect
+                            loading={loadingClassData}
+                            emptyText="No students found"
+                            maxHeight={STUDENT_LIST_MAX_HEIGHT}
+                            footerText={`Selected students: ${selectedStudents.length}`}
+                            headerRight={
+
+                                students.length > 0 ? (
+
+                                    <TouchableOpacity
+                                        onPress={handleToggleAllStudents}
+                                    >
+
+                                        <Text style={styles.selectAllText}>
+                                            {allSelected ? 'Clear all' : 'Select all'}
+                                        </Text>
+
+                                    </TouchableOpacity>
+
+                                ) : null
+
+                            }
+                        />
+
+                    )}
+
 
                     {/* DESCRIPTION */}
-                    <TextInput
-                        style={ui.input}
-                        placeholder="Write diary description..."
-                        multiline
-                        value={description}
-                        onChangeText={setDescription}
-                    />
+
+                    <View style={styles.section}>
+
+                        <Text style={styles.sectionTitle}>
+                            Description
+                        </Text>
+
+                        <TextInput
+                            style={styles.input}
+                            placeholder={
+                                category === 'HomeWork'
+                                    ? 'Write homework description...'
+                                    : 'Write note for selected students...'
+                            }
+                            placeholderTextColor={TEXT_LIGHT}
+                            multiline
+                            value={description}
+                            onChangeText={setDescription}
+                            textAlignVertical="top"
+                            editable={!submitting}
+                        />
+
+                    </View>
 
                 </ScrollView>
 
-                {/* SUBMIT */}
+
+                {/* SUBMIT BUTTON */}
+
                 <TouchableOpacity
-                    style={[s.btn, !isValid && s.btnDisabled]}
+                    style={[
+                        styles.submitButton,
+                        (!isValid || submitting) && styles.submitDisabled,
+                    ]}
                     onPress={handleSubmit}
-                    disabled={!isValid}
+                    disabled={!isValid || submitting}
                 >
-                    <Text style={s.btnText}>Submit</Text>
+
+                    {submitting ? (
+
+                        <ActivityIndicator color={WHITE} />
+
+                    ) : (
+
+                        <Text style={styles.submitText}>
+                            Submit {category === 'HomeWork' ? 'Homework' : 'Note'}
+                        </Text>
+
+                    )}
+
                 </TouchableOpacity>
 
             </KeyboardAvoidingView>
+
         </SafeAreaView>
+
     );
+
 };
 
 export default AddNewDiaryScreen;
 
-/* ───────── STYLES ───────── */
-const ui = StyleSheet.create({
-    switchContainer: {
-        flexDirection: 'row',
-        marginVertical: 15
-    },
-    switchBtn: {
+
+// STYLES
+const styles = StyleSheet.create({
+
+    safe: {
         flex: 1,
-        padding: 10,
+        backgroundColor: '#F5F7FA',
+    },
+
+    scrollContent: {
+        padding: 20,
+        paddingBottom: 30,
+    },
+
+    heading: {
+        fontSize: 22,
+        fontWeight: 'bold',
+        color: TEXT_DARK,
+        marginBottom: 18,
+    },
+
+    categoryContainer: {
+        flexDirection: 'row',
+        gap: 12,
+        marginBottom: 25,
+    },
+
+    categoryButton: {
+        flex: 1,
+        paddingVertical: 14,
+        borderRadius: 10,
         alignItems: 'center',
-        backgroundColor: GRAY_BORDER
+        backgroundColor: WHITE,
+        borderWidth: 1.5,
+        borderColor: GRAY_BORDER,
     },
-    switchActive: {
-        backgroundColor: WHITE
+
+    categoryActive: {
+        backgroundColor: BLUE,
+        borderColor: BLUE,
     },
-    switchText: {
-        fontWeight: '600',
-        color: TEXT_MID
+
+    categoryText: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: TEXT_MID,
     },
-    switchTextActive: {
-        color: BLUE
+
+    categoryTextActive: {
+        color: WHITE,
     },
+
+    section: {
+        marginBottom: 22,
+    },
+
+    sectionHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 10,
+    },
+
+    sectionTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: TEXT_DARK,
+    },
+
+    selectAllText: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: BLUE,
+    },
+
+    listContainer: {
+        borderWidth: 1,
+        borderColor: GRAY_BORDER,
+        borderRadius: 12,
+        backgroundColor: WHITE,
+        overflow: 'hidden',
+    },
+
+    loader: {
+        padding: 18,
+    },
+
+    listItem: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: 15,
+        paddingHorizontal: 15,
+        borderBottomWidth: 1,
+        borderBottomColor: GRAY_BORDER,
+    },
+
+    lastItem: {
+        borderBottomWidth: 0,
+    },
+
+    activeItem: {
+        backgroundColor: BLUE_LIGHT,
+    },
+
+    itemText: {
+        fontSize: 14,
+        color: TEXT_DARK,
+        flexShrink: 1,
+        paddingRight: 10,
+    },
+
+    activeItemText: {
+        color: BLUE,
+        fontWeight: '700',
+    },
+
+    selectionCircle: {
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        borderWidth: 2,
+        borderColor: GRAY_BORDER,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    selectionActive: {
+        backgroundColor: BLUE,
+        borderColor: BLUE,
+    },
+
+    checkbox: {
+        borderRadius: 5,
+    },
+
+    checkMark: {
+        color: WHITE,
+        fontSize: 13,
+        fontWeight: 'bold',
+    },
+
+    emptyText: {
+        padding: 15,
+        color: TEXT_LIGHT,
+        fontSize: 13,
+    },
+
+    footerText: {
+        color: BLUE,
+        fontSize: 13,
+        fontWeight: '700',
+        marginTop: 8,
+    },
+
+    selectedClassBox: {
+        backgroundColor: BLUE_LIGHT,
+        borderWidth: 1,
+        borderColor: '#BBD2FF',
+        padding: 12,
+        borderRadius: 10,
+        marginBottom: 20,
+    },
+
+    selectedClassLabel: {
+        fontSize: 12,
+        color: TEXT_MID,
+        marginBottom: 4,
+    },
+
+    selectedClassName: {
+        fontSize: 16,
+        fontWeight: 'bold',
+        color: BLUE,
+    },
+
     input: {
         backgroundColor: WHITE,
         borderWidth: 1,
         borderColor: GRAY_BORDER,
         borderRadius: 10,
-        padding: 12,
-        minHeight: 100,
-        textAlignVertical: 'top'
-    }
-});
+        padding: 14,
+        minHeight: 120,
+        fontSize: 14,
+        color: TEXT_DARK,
+    },
 
-const s = StyleSheet.create({
-    safe: { flex: 1, backgroundColor: '#F5F7FA' },
-    scrollContent: { padding: 20 },
-    btn: {
+    submitButton: {
         backgroundColor: BLUE,
-        padding: 15,
-        margin: 20,
+        padding: 16,
+        marginHorizontal: 20,
+        marginVertical: 12,
         borderRadius: 10,
-        alignItems: 'center'
+        alignItems: 'center',
     },
-    btnDisabled: {
-        backgroundColor: '#A8C4FF'
+
+    submitDisabled: {
+        backgroundColor: '#A8C4FF',
     },
-    btnText: {
+
+    submitText: {
         color: WHITE,
-        fontWeight: '700'
-    }
+        fontWeight: '700',
+        fontSize: 15,
+    },
+
 });
+    

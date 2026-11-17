@@ -1,177 +1,428 @@
-// screens/EnterComplaintScreen.js
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-    View, Text, TextInput, TouchableOpacity, StyleSheet,
-    SafeAreaView, ScrollView,
+    View,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    StyleSheet,
+    ScrollView,
+    ActivityIndicator,
 } from 'react-native';
-import { COLORS, RADIUS, SHADOW } from '../theme';
 
-const TO_OPTIONS = ['Teacher', 'Principal', 'Admin'];
-const TEACHER_OPTIONS = ['Mis Sadaf', 'Mis Alisha', 'Sir Ali', 'Mis Nadia'];
+import {
+    submitComplaint,
+    getTeachersByClass,
+    GetsubjectByteacher
+} from '../../services/api';
 
-export default function EnterComplaintScreen({ navigation }) {
+const TO_OPTIONS = ['Principal', 'Teacher'];
+
+const TEACHER_CATEGORIES = [
+    'Homework Issue',
+    'Teaching Issue',
+    'Behavior Issue',
+    'Class Management'
+];
+
+const PRINCIPAL_CATEGORIES = [
+    'Fee Issue',
+    'Discipline Issue',
+    'School Facility',
+    'General Complaint'
+];
+
+export default function EnterComplaintScreen({ navigation, route }) {
+
+    const child = route?.params?.child;
+
+    const sid = child?.sid;
+    const pid = child?.pid;
+    const cid = child?.cid;
+
     const [toValue, setToValue] = useState('Teacher');
-    const [teacherValue, setTeacherValue] = useState('Mis Sadaf');
+
+    // ================= TEACHER =================
+    const [teacherValue, setTeacherValue] = useState('');
+    const [teacherId, setTeacherId] = useState(null);
+    const [teachers, setTeachers] = useState([]);
+    const [loadingTeachers, setLoadingTeachers] = useState(false);
+
+    // ================= SUBJECT =================
+    const [subjectValue, setSubjectValue] = useState('');
+    const [subjectId, setSubjectId] = useState(null);
+    const [subjects, setSubjects] = useState([]);
+    const [loadingSubjects, setLoadingSubjects] = useState(false);
+
+    // ================= OTHER =================
     const [category, setCategory] = useState('');
-    const [incidentDate, setIncidentDate] = useState('');
     const [description, setDescription] = useState('');
+
     const [showToDropdown, setShowToDropdown] = useState(false);
     const [showTeacherDropdown, setShowTeacherDropdown] = useState(false);
+    const [showSubjectDropdown, setShowSubjectDropdown] = useState(false);
+    const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
 
-    const handleSubmit = () => {
-        console.log({ toValue, teacherValue, category, incidentDate, description });
+    // ================= LOAD TEACHERS =================
+    const loadTeachers = async (classId) => {
+        try {
+            if (!classId) return;
+
+            setLoadingTeachers(true);
+
+            const res = await getTeachersByClass(classId);
+
+            const formatted = res.data.map(t => ({
+                label: t.tname,
+                value: t.tid,
+            }));
+
+            setTeachers(formatted);
+
+        } catch (error) {
+            console.log("Teacher Error:", error.message);
+        } finally {
+            setLoadingTeachers(false);
+        }
     };
+
+    // ================= LOAD SUBJECTS (cid + tid) =================
+    const loadSubjects = async (classId, teacherId) => {
+        try {
+            if (!classId || !teacherId) return;
+
+            setLoadingSubjects(true);
+
+            const res = await GetsubjectByteacher(classId, teacherId);
+
+            console.log("SUBJECT RESPONSE:", res.data);
+
+            const formatted = res.data.map(s => ({
+                label: s.sname,
+                value: s.sid,
+            }));
+
+            setSubjects(formatted);
+
+        } catch (error) {
+            console.log("Subject Error:", error.message);
+        } finally {
+            setLoadingSubjects(false);
+        }
+    };
+
+    // ================= SUBMIT =================
+    const handleSubmit = async () => {
+        try {
+
+            if (!category || !description) {
+                alert("Please fill all fields");
+                return;
+            }
+
+            if (toValue === "Teacher") {
+                if (!teacherId) {
+                    alert("Please select teacher");
+                    return;
+                }
+                if (!subjectId) {
+                    alert("Please select subject");
+                    return;
+                }
+            }
+
+            const payload = {
+                sid,
+                pid,
+                cid,
+                complaintTo: toValue,
+                tid: toValue === "Teacher" ? teacherId : null,
+                subjectId: toValue === "Teacher" ? subjectId : null,
+                category,
+                description,
+                status: "Pending",
+            };
+
+            console.log("FINAL PAYLOAD:", payload);
+
+            await submitComplaint(payload);
+
+            alert("Complaint submitted successfully");
+            navigation.goBack();
+
+        } catch (error) {
+            console.log("Submit Error:", error.message);
+            alert("Failed to submit complaint");
+        }
+    };
+
+    // ================= INIT =================
+    useEffect(() => {
+        if (cid && toValue === "Teacher") {
+            loadTeachers(cid);
+        }
+    }, []);
 
     return (
         <SafeAreaView style={styles.safe}>
-            {/* Header */}
+
+            {/* HEADER */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backBtn}>
-                    <Text style={styles.backArrow}>←</Text>
+                <TouchableOpacity onPress={() => navigation.goBack()}>
+                    <Text style={{ fontSize: 20 }}>←</Text>
                 </TouchableOpacity>
+
                 <Text style={styles.headerTitle}>Enter Complaint</Text>
-                <View style={{ width: 32 }} />
+
+                <View style={{ width: 20 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                {/* Filter Records Card */}
-                <View style={styles.filterCard}>
-                    <View style={styles.filterTitleRow}>
-                        <Text style={styles.filterIcon}>≡</Text>
-                        <Text style={styles.filterTitle}>FILTER RECORDS</Text>
-                    </View>
-                    <View style={styles.twoDropdownRow}>
-                        {/* To Dropdown */}
-                        <View style={styles.dropdownGroup}>
-                            <Text style={styles.dropdownGroupLabel}>To</Text>
-                            <TouchableOpacity
-                                style={styles.dropdown}
-                                onPress={() => { setShowToDropdown(!showToDropdown); setShowTeacherDropdown(false); }}
-                                activeOpacity={0.8}
-                            >
-                                <Text style={styles.dropdownValue}>{toValue}</Text>
-                                <Text style={styles.dropdownArrow}>⌄</Text>
-                            </TouchableOpacity>
-                            {showToDropdown && (
-                                <View style={styles.dropdownMenu}>
-                                    {TO_OPTIONS.map((opt) => (
-                                        <TouchableOpacity key={opt} style={styles.dropdownMenuItem} onPress={() => { setToValue(opt); setShowToDropdown(false); }}>
-                                            <Text style={[styles.dropdownMenuText, opt === toValue && { color: COLORS.blue }]}>{opt}</Text>
-                                        </TouchableOpacity>
-                                    ))}
-                                </View>
-                            )}
+            <ScrollView style={{ padding: 16 }}>
+
+                {/* TO */}
+                <View style={styles.dropdownGroup}>
+                    <Text style={styles.label}>To</Text>
+
+                    <TouchableOpacity
+                        style={styles.dropdown}
+                        onPress={() => setShowToDropdown(!showToDropdown)}
+                    >
+                        <Text>{toValue}</Text>
+                        <Text>⌄</Text>
+                    </TouchableOpacity>
+
+                    {showToDropdown && (
+                        <View style={styles.menu}>
+                            {TO_OPTIONS.map(item => (
+                                <TouchableOpacity
+                                    key={item}
+                                    style={styles.item}
+                                    onPress={() => {
+                                        setToValue(item);
+                                        setShowToDropdown(false);
+
+                                        setTeacherValue('');
+                                        setTeacherId(null);
+                                        setSubjectValue('');
+                                        setSubjectId(null);
+
+                                        if (item === "Teacher") {
+                                            loadTeachers(cid);
+                                        }
+                                    }}
+                                >
+                                    <Text>{item}</Text>
+                                </TouchableOpacity>
+                            ))}
                         </View>
+                    )}
+                </View>
 
-                        {/* Select Teacher Dropdown */}
-                        <View style={styles.dropdownGroup}>
-                            <Text style={styles.dropdownGroupLabel}>SelectTeacher</Text>
-                            <TouchableOpacity
-                                style={styles.dropdown}
-                                onPress={() => { setShowTeacherDropdown(!showTeacherDropdown); setShowToDropdown(false); }}
-                                activeOpacity={0.8}
-                            >
-                                <Text style={styles.dropdownValue}>{teacherValue}</Text>
-                                <Text style={styles.dropdownArrow}>⌄</Text>
-                            </TouchableOpacity>
-                            {showTeacherDropdown && (
-                                <View style={styles.dropdownMenu}>
-                                    {TEACHER_OPTIONS.map((opt) => (
-                                        <TouchableOpacity key={opt} style={styles.dropdownMenuItem} onPress={() => { setTeacherValue(opt); setShowTeacherDropdown(false); }}>
-                                            <Text style={[styles.dropdownMenuText, opt === teacherValue && { color: COLORS.blue }]}>{opt}</Text>
+                {/* TEACHER */}
+                {toValue === "Teacher" && (
+                    <View style={styles.dropdownGroup}>
+                        <Text style={styles.label}>Select Teacher</Text>
+
+                        <TouchableOpacity
+                            style={styles.dropdown}
+                            onPress={() => setShowTeacherDropdown(!showTeacherDropdown)}
+                        >
+                            <Text>{teacherValue || "Select Teacher"}</Text>
+                            <Text>⌄</Text>
+                        </TouchableOpacity>
+
+                        {showTeacherDropdown && (
+                            <View style={styles.menu}>
+                                {loadingTeachers ? (
+                                    <ActivityIndicator />
+                                ) : (
+                                    teachers.map(t => (
+                                        <TouchableOpacity
+                                            key={t.value}
+                                            style={styles.item}
+                                            onPress={() => {
+                                                setTeacherValue(t.label);
+                                                setTeacherId(t.value);
+                                                setShowTeacherDropdown(false);
+
+                                                // 🔥 LOAD SUBJECTS AFTER TEACHER SELECT
+                                                loadSubjects(cid, t.value);
+                                            }}
+                                        >
+                                            <Text>{t.label}</Text>
                                         </TouchableOpacity>
-                                    ))}
-                                </View>
-                            )}
+                                    ))
+                                )}
+                            </View>
+                        )}
+                    </View>
+                )}
+
+                {/* SUBJECT */}
+                {toValue === "Teacher" && (
+                    <View style={styles.dropdownGroup}>
+                        <Text style={styles.label}>Select Subject</Text>
+
+                        <TouchableOpacity
+                            style={styles.dropdown}
+                            onPress={() => setShowSubjectDropdown(!showSubjectDropdown)}
+                        >
+                            <Text>{subjectValue || "Select Subject"}</Text>
+                            <Text>⌄</Text>
+                        </TouchableOpacity>
+
+                        {showSubjectDropdown && (
+                            <View style={styles.menu}>
+                                {loadingSubjects ? (
+                                    <ActivityIndicator />
+                                ) : (
+                                    subjects.map(s => (
+                                        <TouchableOpacity
+                                            key={s.value}
+                                            style={styles.item}
+                                            onPress={() => {
+                                                setSubjectValue(s.label);
+                                                setSubjectId(s.value);
+                                                setShowSubjectDropdown(false);
+                                            }}
+                                        >
+                                            <Text>{s.label}</Text>
+                                        </TouchableOpacity>
+                                    ))
+                                )}
+                            </View>
+                        )}
+                    </View>
+                )}
+
+                {/* CATEGORY */}
+                <View style={styles.dropdownGroup}>
+                    <Text style={styles.label}>Category</Text>
+
+                    <TouchableOpacity
+                        style={styles.dropdown}
+                        onPress={() => setShowCategoryDropdown(!showCategoryDropdown)}
+                    >
+                        <Text>{category || "Select Category"}</Text>
+                        <Text>⌄</Text>
+                    </TouchableOpacity>
+
+                    {showCategoryDropdown && (
+                        <View style={styles.menu}>
+                            {(toValue === "Teacher"
+                                ? TEACHER_CATEGORIES
+                                : PRINCIPAL_CATEGORIES
+                            ).map(item => (
+                                <TouchableOpacity
+                                    key={item}
+                                    style={styles.item}
+                                    onPress={() => {
+                                        setCategory(item);
+                                        setShowCategoryDropdown(false);
+                                    }}
+                                >
+                                    <Text>{item}</Text>
+                                </TouchableOpacity>
+                            ))}
                         </View>
-                    </View>
+                    )}
                 </View>
 
-                {/* Category */}
-                <View style={styles.fieldGroup}>
-                    <Text style={styles.fieldLabel}>Category</Text>
-                    <View style={styles.inputRow}>
-                        <TextInput
-                            style={styles.inputFlex}
-                            placeholder="Select category"
-                            placeholderTextColor={COLORS.textMuted}
-                            value={category}
-                            onChangeText={setCategory}
-                        />
-                        <Text style={{ fontSize: 18 }}>⛶</Text>
-                    </View>
-                </View>
+                {/* DESCRIPTION */}
+                <View style={styles.dropdownGroup}>
+                    <Text style={styles.label}>Description</Text>
 
-                {/* Date of Incident */}
-                <View style={styles.fieldGroup}>
-                    <Text style={styles.fieldLabel}>Date of Incident</Text>
-                    <View style={styles.inputRow}>
-                        <TextInput
-                            style={styles.inputFlex}
-                            placeholder="mm/dd/yyyy"
-                            placeholderTextColor={COLORS.textMuted}
-                            value={incidentDate}
-                            onChangeText={setIncidentDate}
-                        />
-                        <Text style={{ fontSize: 18 }}>📅</Text>
-                    </View>
-                </View>
-
-                {/* Detailed Description */}
-                <View style={styles.fieldGroup}>
-                    <Text style={styles.fieldLabel}>Detailed Description</Text>
                     <TextInput
-                        style={styles.textArea}
-                        placeholder="Please provide specific details about the incident..."
-                        placeholderTextColor={COLORS.textMuted}
+                        style={styles.paragraphInput}
+                        placeholder="Write complaint..."
                         value={description}
                         onChangeText={setDescription}
                         multiline
-                        numberOfLines={5}
-                        textAlignVertical="top"
                     />
                 </View>
 
-                <View style={{ height: 20 }} />
             </ScrollView>
 
-            {/* Submit Button */}
+            {/* SUBMIT */}
             <View style={styles.footer}>
-                <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit} activeOpacity={0.85}>
-                    <Text style={styles.submitBtnText}>Submit Complaint </Text>
-                    <Text style={{ color: COLORS.white, fontSize: 16 }}>▷</Text>
+                <TouchableOpacity style={styles.btn} onPress={handleSubmit}>
+                    <Text style={{ color: '#fff' }}>Submit Complaint</Text>
                 </TouchableOpacity>
             </View>
+
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
-    safe: { flex: 1, backgroundColor: COLORS.bg },
-    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-    backBtn: { padding: 4 },
-    backArrow: { fontSize: 22, color: COLORS.textPrimary },
-    headerTitle: { fontSize: 18, fontWeight: '700', color: COLORS.textPrimary },
-    scroll: { padding: 16, gap: 18 },
-    filterCard: { backgroundColor: COLORS.white, borderRadius: RADIUS.lg, padding: 16, ...SHADOW.sm },
-    filterTitleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 14, gap: 6 },
-    filterIcon: { fontSize: 16, color: COLORS.blue },
-    filterTitle: { fontSize: 11, fontWeight: '700', color: COLORS.blue, letterSpacing: 1 },
-    twoDropdownRow: { flexDirection: 'row', gap: 12 },
-    dropdownGroup: { flex: 1, zIndex: 10 },
-    dropdownGroupLabel: { fontSize: 11, fontWeight: '600', color: COLORS.textSecondary, marginBottom: 6 },
-    dropdown: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, paddingHorizontal: 10, paddingVertical: 9 },
-    dropdownValue: { fontSize: 13, fontWeight: '600', color: COLORS.textPrimary },
-    dropdownArrow: { fontSize: 16, color: COLORS.textSecondary },
-    dropdownMenu: { position: 'absolute', top: 62, left: 0, right: 0, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, zIndex: 100, ...SHADOW.md },
-    dropdownMenuItem: { paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.divider },
-    dropdownMenuText: { fontSize: 13, color: COLORS.textPrimary },
-    fieldGroup: { gap: 8 },
-    fieldLabel: { fontSize: 13, fontWeight: '600', color: COLORS.textPrimary },
-    inputRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: COLORS.white, gap: 8 },
-    inputFlex: { flex: 1, fontSize: 14, color: COLORS.textPrimary },
-    textArea: { borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.md, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14, color: COLORS.textPrimary, backgroundColor: COLORS.white, minHeight: 120 },
-    footer: { padding: 16, borderTopWidth: 1, borderTopColor: COLORS.border, backgroundColor: COLORS.white },
-    submitBtn: { flexDirection: 'row', backgroundColor: COLORS.blue, borderRadius: RADIUS.full, paddingVertical: 15, alignItems: 'center', justifyContent: 'center' },
-    submitBtnText: { color: COLORS.white, fontWeight: '700', fontSize: 15 },
+    safe: {
+        flex: 1,
+        backgroundColor: '#F2F4F8'
+    },
+
+    header: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        padding: 16,
+        backgroundColor: '#fff'
+    },
+
+    headerTitle: {
+        fontSize: 18,
+        fontWeight: 'bold'
+    },
+
+    dropdownGroup: {
+        marginBottom: 15
+    },
+
+    label: {
+        marginBottom: 5,
+        fontWeight: '600'
+    },
+
+    dropdown: {
+        backgroundColor: '#fff',
+        padding: 12,
+        borderRadius: 10,
+        flexDirection: 'row',
+        justifyContent: 'space-between'
+    },
+
+    menu: {
+        backgroundColor: '#fff',
+        borderRadius: 10,
+        marginTop: 5,
+        borderWidth: 1,
+        borderColor: '#ddd'
+    },
+
+    item: {
+        padding: 12,
+        borderBottomWidth: 1,
+        borderColor: '#eee'
+    },
+
+    paragraphBox: {
+        backgroundColor: '#fff',
+        borderRadius: 10,
+        padding: 10
+    },
+
+    paragraphInput: {
+        minHeight: 120,
+        color: 'black'
+    },
+
+    footer: {
+        padding: 16,
+        backgroundColor: '#fff'
+    },
+
+    btn: {
+        backgroundColor: '#2979FF',
+        padding: 15,
+        borderRadius: 30,
+        alignItems: 'center'
+    }
 });

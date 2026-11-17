@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState ,} from 'react';
 import {
     View,
     Text,
     StyleSheet,
     TouchableOpacity,
-    SafeAreaView,
     StatusBar,
     ScrollView,
     Platform,
 } from 'react-native';
+import Icon from 'react-native-vector-icons/MaterialIcons';
+
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const BLUE = '#2979FF';
@@ -36,10 +38,13 @@ const getFormattedDate = () => {
 const MANAGEMENT_ITEMS = [
     { id: 'create_teacher', label: 'Create Teacher', icon: '👤+', route: 'CreateTeacher' },
     { id: 'manage_classes', label: 'Manage Classes', icon: '🗂️', route: 'ManageClasses' },
-    { id: 'assign_teachers', label: 'Assign Teachers', icon: '📋', route: 'AssignTeachers' },
+    { id: 'assign_teachers', label: 'Assign Teachers', icon: '📋', route: 'AssignTeacher' },
     { id: 'complaints', label: 'Complaints', icon: '💬', route: 'Complaints' },
-    { id: 'create_student', label: 'Create Student', icon: '🎓+', route: 'CreateStudent' },
-    { id: 'create_Parent', label: 'Create Parent', icon: '👤+', route: 'CreateParent' },
+    { id: 'create_student', label: 'Create Student', icon: '🎓+', route: 'AddNewStudent' },
+    { id: 'create_Parent', label: 'Create Parent', icon: '👤+', route: 'AddNewParent' },
+    { id: 'create_Tutor', label: 'Create Tutor', icon: '👤+', route: 'AddNewTutor' },
+    { id: 'tutor_requests', label: 'Tutor Requests', icon: '📩', route: 'TutorRequest' },
+{ id: 'tutor_Pool', label: 'Tutor Pool', icon: '🧑‍🏫', route: 'TutorPool' },
 
 ];
 
@@ -103,10 +108,9 @@ const card = StyleSheet.create({
 const PrincipalDashboardScreen = ({ navigation }) => {
     const [activeTab, setActiveTab] = useState('Home');
 
-    const handleCardPress = (item) => {
-        // navigation.navigate(item.route);
-        alert(`Navigate to: ${item.label}`);
-    };
+   const handleCardPress = (item) => {
+    navigation.navigate(item.route);
+};
 
     // Split items into rows: first row = 2, second row = 2, third row = 1 (centred)
     const rows = [];
@@ -125,12 +129,29 @@ const PrincipalDashboardScreen = ({ navigation }) => {
                         <Text style={s.avatarText}>P</Text>
                     </View>
                     <Text style={s.appBarTitle}>Principal Dashboard</Text>
+               <View>
                 </View>
-                <TouchableOpacity style={s.notifBtn}>
-                    <Text style={s.notifIcon}>🔔</Text>
-                    <View style={s.notifDot} />
-                </TouchableOpacity>
-            </View>
+ <TouchableOpacity
+                  onPress={() =>
+                          navigation.reset({
+                              index: 0,
+                              routes: [{ name: 'Login' }],
+                          })
+                      }
+                  >
+                      <Text
+                          style={{
+                              color: '#DC2626',
+                              fontSize: 14,
+                              fontWeight: 'bold',
+                          }}
+                      >
+                          Logout
+                      </Text>
+                  </TouchableOpacity>
+
+</View></View>
+
 
             <ScrollView
                 style={s.scroll}

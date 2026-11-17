@@ -8,7 +8,6 @@ import {
     StyleSheet,
     Modal,
     FlatList,
-    SafeAreaView,
     StatusBar,
 } from 'react-native';
 
