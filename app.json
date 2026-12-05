@@ -1,4 +1,16 @@
 {
   "name": "FYP",
-  "displayName": "FYP"
+  "displayName": "FYP",
+  "expo": {
+    "name": "FYP",
+    "slug": "fyp",
+    "ios": {
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Record voice notes for diary entries."
+      }
+    },
+    "android": {
+      "permissions": ["RECORD_AUDIO"]
+    }
+  }
 }

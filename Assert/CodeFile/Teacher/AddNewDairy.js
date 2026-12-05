@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useRef } from 'react';
 
 import {
@@ -13,9 +12,11 @@ import {
     KeyboardAvoidingView,
     ActivityIndicator,
     Platform,
+    PermissionsAndroid,
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AudioRecorderPlayer from 'react-native-audio-recorder-player';
 
 import {
     getTeacherClasses,
@@ -23,6 +24,7 @@ import {
     getClassStudents,
     addDiary,
     addNoteDiary,
+    uploadVoice,
 } from '../../services/api';
 
 const BLUE = '#2979FF';
@@ -32,8 +34,12 @@ const TEXT_DARK = '#1A2233';
 const TEXT_MID = '#5A6478';
 const TEXT_LIGHT = '#9AA3B2';
 const WHITE = '#FFFFFF';
+const RED = '#E53935';
 
 const STUDENT_LIST_MAX_HEIGHT = 320;
+
+// ONE SHARED RECORDER / PLAYER INSTANCE
+const audioRecorderPlayer = new AudioRecorderPlayer();
 
 // ERROR MESSAGE
 const getErrorMessage = (error) => {
@@ -60,6 +66,37 @@ const getErrorMessage = (error) => {
     }
 
     return `Error ${status}${detail ? `\n${detail}` : ''}`;
+};
+
+// FORMAT SECONDS AS MM:SS
+const formatTime = (s) =>
+    `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+
+// ASK FOR MICROPHONE PERMISSION (iOS asks automatically on first record)
+const requestMicPermission = async () => {
+
+    if (Platform.OS !== 'android') return true;
+
+    try {
+
+        const result = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+            {
+                title: 'Microphone permission',
+                message: 'Allow microphone access to record voice notes.',
+                buttonPositive: 'Allow',
+                buttonNegative: 'Deny',
+            }
+        );
+
+        return result === PermissionsAndroid.RESULTS.GRANTED;
+
+    } catch (error) {
+
+        console.log('Permission error:', error);
+
+        return false;
+    }
 };
 
 
@@ -220,16 +257,40 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     const [loadingClassData, setLoadingClassData] = useState(false);
     const [submitting, setSubmitting] = useState(false);
 
+    // VOICE NOTE STATE
+    const [isRecording, setIsRecording] = useState(false);
+    const [recordSeconds, setRecordSeconds] = useState(0);
+    const [voiceUri, setVoiceUri] = useState(null);
+    const [isPlaying, setIsPlaying] = useState(false);
+
     const latestClassRef = useRef(null);
     const submittingRef = useRef(false);
     const mountedRef = useRef(true);
+
+    // VOICE NOTE REFS
+    const isRecordingRef = useRef(false);
+    const playerStartedRef = useRef(false);
 
     useEffect(() => {
 
         mountedRef.current = true;
 
         return () => {
+
             mountedRef.current = false;
+
+            // STOP RECORDING / PLAYBACK AND REMOVE LISTENERS
+            audioRecorderPlayer.removeRecordBackListener();
+            audioRecorderPlayer.removePlayBackListener();
+
+            if (isRecordingRef.current) {
+                audioRecorderPlayer.stopRecorder().catch(() => {});
+            }
+
+            if (playerStartedRef.current) {
+                audioRecorderPlayer.stopPlayer().catch(() => {});
+            }
+
         };
 
     }, []);
@@ -439,11 +500,177 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     };
 
 
-    // VALIDATION
+    // ---------------- VOICE NOTE ----------------
+
+    // STOP AND RESET PLAYER (SAFE TO CALL ANYTIME)
+    const resetPlayer = async () => {
+
+        audioRecorderPlayer.removePlayBackListener();
+
+        if (playerStartedRef.current) {
+
+            try {
+                await audioRecorderPlayer.stopPlayer();
+            } catch (error) {
+                console.log('Stop player error:', error);
+            }
+
+            playerStartedRef.current = false;
+        }
+
+        if (mountedRef.current) {
+            setIsPlaying(false);
+        }
+    };
+
+
+    const startRecording = async () => {
+
+        try {
+
+            const granted = await requestMicPermission();
+
+            if (!granted) {
+                Alert.alert(
+                    'Permission needed',
+                    'Allow microphone access to record voice notes.'
+                );
+                return;
+            }
+
+            // STOP ANY PLAYBACK FIRST
+            await resetPlayer();
+
+            setVoiceUri(null);
+            setRecordSeconds(0);
+
+            // DEFAULT SETTINGS RECORD AAC (.m4a on iOS, .mp4 container on Android)
+            await audioRecorderPlayer.startRecorder();
+
+            audioRecorderPlayer.addRecordBackListener((e) => {
+
+                if (mountedRef.current) {
+                    setRecordSeconds(
+                        Math.floor((e.currentPosition || 0) / 1000)
+                    );
+                }
+
+            });
+
+            isRecordingRef.current = true;
+            setIsRecording(true);
+
+        } catch (error) {
+
+            console.log('Start recording error:', error);
+
+            isRecordingRef.current = false;
+            setIsRecording(false);
+
+            Alert.alert('Could not record', 'Please try again.');
+
+        }
+    };
+
+
+    const stopRecording = async () => {
+
+        try {
+
+            const uri = await audioRecorderPlayer.stopRecorder();
+
+            audioRecorderPlayer.removeRecordBackListener();
+
+            isRecordingRef.current = false;
+
+            setIsRecording(false);
+            setVoiceUri(uri);
+
+        } catch (error) {
+
+            console.log('Stop recording error:', error);
+
+            audioRecorderPlayer.removeRecordBackListener();
+
+            isRecordingRef.current = false;
+            setIsRecording(false);
+
+            Alert.alert('Could not save recording', 'Please try again.');
+
+        }
+    };
+
+
+    const togglePlayback = async () => {
+
+        try {
+
+            // PAUSE
+            if (isPlaying) {
+
+                await audioRecorderPlayer.pausePlayer();
+                setIsPlaying(false);
+
+                return;
+            }
+
+            // RESUME
+            if (playerStartedRef.current) {
+
+                await audioRecorderPlayer.resumePlayer();
+                setIsPlaying(true);
+
+                return;
+            }
+
+            // START FROM BEGINNING
+            await audioRecorderPlayer.startPlayer(voiceUri);
+
+            playerStartedRef.current = true;
+
+            audioRecorderPlayer.addPlayBackListener((e) => {
+
+                if (
+                    e.duration > 0 &&
+                    e.currentPosition >= e.duration
+                ) {
+                    // PLAYBACK FINISHED
+                    resetPlayer();
+                }
+
+            });
+
+            setIsPlaying(true);
+
+        } catch (error) {
+
+            console.log('Playback error:', error);
+
+            playerStartedRef.current = false;
+            setIsPlaying(false);
+
+            Alert.alert('Could not play', 'Please record again.');
+
+        }
+    };
+
+
+    const deleteVoice = async () => {
+
+        await resetPlayer();
+
+        setVoiceUri(null);
+        setRecordSeconds(0);
+
+    };
+
+
+    // VALIDATION (description optional when a voice note exists)
     const isValid = Boolean(
         selectedClass &&
         selectedSubject &&
-        description.trim().length > 0 &&
+        !isRecording &&
+        (description.trim().length > 0 || voiceUri) &&
         (category === 'HomeWork' || selectedStudents.length > 0)
     );
 
@@ -457,7 +684,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
             Alert.alert(
                 'Missing information',
-                'Select a class, a subject, and add a description. For notes, select at least one student.'
+                'Select a class, a subject, and add a description or voice note. For notes, select at least one student.'
             );
 
             return;
@@ -470,6 +697,33 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
             const trimmedDescription = description.trim();
 
+            // UPLOAD VOICE NOTE (ONCE, REUSED FOR EVERY STUDENT)
+            let voiceNote = null;
+
+            if (voiceUri) {
+
+                try {
+
+                    const res = await uploadVoice(voiceUri);
+
+                    voiceNote = res.data?.voiceNote || null;
+
+                } catch (error) {
+
+                    console.log(
+                        'Voice upload error:',
+                        error?.response?.data || error.message
+                    );
+
+                    Alert.alert(
+                        'Voice upload failed',
+                        getErrorMessage(error)
+                    );
+
+                    return;
+                }
+            }
+
             // HOMEWORK
             if (category === 'HomeWork') {
 
@@ -480,6 +734,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     sid_Student: 0,
                     description: trimmedDescription,
                     category: 'HomeWork',
+                    voiceNote,
                 });
 
                 Alert.alert(
@@ -505,6 +760,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                         sid_Student: Number(student.sid),
                         description: trimmedDescription,
                         category: 'Note',
+                        voiceNote,
                     })
 
                 )
@@ -777,6 +1033,81 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
                     </View>
 
+
+                    {/* VOICE NOTE */}
+
+                    <View style={styles.section}>
+
+                        <Text style={styles.sectionTitle}>
+                            Voice Note (optional)
+                        </Text>
+
+                        <View style={styles.voiceBox}>
+
+                            {isRecording ? (
+
+                                <>
+                                    <View style={styles.recDot} />
+
+                                    <Text style={styles.voiceTime}>
+                                        {formatTime(recordSeconds)}
+                                    </Text>
+
+                                    <TouchableOpacity
+                                        style={styles.voiceStopBtn}
+                                        onPress={stopRecording}
+                                    >
+                                        <Text style={styles.voiceBtnText}>
+                                            ■ Stop
+                                        </Text>
+                                    </TouchableOpacity>
+                                </>
+
+                            ) : voiceUri ? (
+
+                                <>
+                                    <TouchableOpacity
+                                        style={styles.voicePlayBtn}
+                                        onPress={togglePlayback}
+                                        disabled={submitting}
+                                    >
+                                        <Text style={styles.voiceBtnText}>
+                                            {isPlaying ? '❚❚ Pause' : '▶ Play'}
+                                        </Text>
+                                    </TouchableOpacity>
+
+                                    <Text style={styles.voiceTime}>
+                                        {formatTime(recordSeconds)}
+                                    </Text>
+
+                                    <TouchableOpacity
+                                        onPress={deleteVoice}
+                                        disabled={submitting}
+                                    >
+                                        <Text style={styles.voiceDeleteText}>
+                                            Delete
+                                        </Text>
+                                    </TouchableOpacity>
+                                </>
+
+                            ) : (
+
+                                <TouchableOpacity
+                                    style={styles.voiceRecordBtn}
+                                    onPress={startRecording}
+                                    disabled={submitting}
+                                >
+                                    <Text style={styles.voiceBtnText}>
+                                        🎤 Record
+                                    </Text>
+                                </TouchableOpacity>
+
+                            )}
+
+                        </View>
+
+                    </View>
+
                 </ScrollView>
 
 
@@ -882,6 +1213,7 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '700',
         color: TEXT_DARK,
+        marginBottom: 10,
     },
 
     selectAllText: {
@@ -1002,6 +1334,65 @@ const styles = StyleSheet.create({
         color: TEXT_DARK,
     },
 
+    // VOICE NOTE
+    voiceBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: WHITE,
+        borderWidth: 1,
+        borderColor: GRAY_BORDER,
+        borderRadius: 10,
+        padding: 12,
+        minHeight: 56,
+    },
+
+    voiceRecordBtn: {
+        backgroundColor: BLUE,
+        paddingVertical: 10,
+        paddingHorizontal: 18,
+        borderRadius: 8,
+    },
+
+    voicePlayBtn: {
+        backgroundColor: BLUE,
+        paddingVertical: 10,
+        paddingHorizontal: 18,
+        borderRadius: 8,
+    },
+
+    voiceStopBtn: {
+        backgroundColor: RED,
+        paddingVertical: 10,
+        paddingHorizontal: 18,
+        borderRadius: 8,
+    },
+
+    voiceBtnText: {
+        color: WHITE,
+        fontWeight: '700',
+        fontSize: 14,
+    },
+
+    voiceTime: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: TEXT_DARK,
+    },
+
+    voiceDeleteText: {
+        color: RED,
+        fontWeight: '700',
+        fontSize: 14,
+    },
+
+    recDot: {
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: RED,
+    },
+
     submitButton: {
         backgroundColor: BLUE,
         padding: 16,
@@ -1022,4 +1413,3 @@ const styles = StyleSheet.create({
     },
 
 });
-    

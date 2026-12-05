@@ -16,18 +16,40 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  getStudentDiary,
+  getStudentDiarybyTutor,
   getTutorRequests,
   updateTutorRequestStatus,
   getTutorStudents,
 } from '../../services/api';
+
+/* Normalizes backend status variants (approved/declined/...) to pending | accepted | rejected. */
+const normalizeStatus = (value) => {
+  const raw = String(value ?? 'pending').toLowerCase().trim();
+  if (['rejected', 'declined', 'cancelled', 'canceled'].includes(raw)) return 'rejected';
+  if (['accepted', 'approved'].includes(raw)) return 'accepted';
+  return 'pending';
+};
+
+/* Accepts [..], { data: [..] } or { Data: [..] }. */
+const toRows = (payload) => {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.data)) return payload.data;
+  if (Array.isArray(payload?.Data)) return payload.Data;
+  return [];
+};
+
+/* BadRequest("...") returns a plain string body, otherwise { message }. */
+const getErrorMessage = (err, fallback) => {
+  const d = err?.response?.data;
+  return (typeof d === 'string' ? d : d?.message) || fallback;
+};
 
 export default function TutorDashboard({ navigation, route }) {
   // Tutor data passed via navigation params
   const tutor = route?.params?.tutor || {};
   const tutorName = tutor?.name || tutor?.tname || 'Tutor';
   const tutorEmail = tutor?.email || '';
-  const tutorId = tutor?.id || tutor?.tuid || 0;
+  const tutorId = Number(tutor?.id ?? tutor?.Id ?? tutor?.tuid ?? tutor?.Tuid ?? 0) || 0;
 
   // ── Mode Switch: 'requests' | 'students' ─────────────
   const [activeTab, setActiveTab] = useState('requests');
@@ -68,11 +90,12 @@ export default function TutorDashboard({ navigation, route }) {
             })
           : Promise.resolve({ data: [] }),
       ]);
-      const serverReqs = Array.isArray(reqRes.data) ? reqRes.data : [];
+      const serverReqs = toRows(reqRes.data);
       const mappedRequests = serverReqs.map((r) => {
         const sid = r.sid ?? r.Sid;
         const cid = r.cid ?? r.Cid;
         const createdAt = r.createdAt ?? r.CreatedAt;
+        const createdDate = createdAt ? new Date(createdAt) : null;
         return {
           id: String(r.id ?? r.Id),
           studentId: sid,
@@ -84,28 +107,39 @@ export default function TutorDashboard({ navigation, route }) {
           message: r.message ?? r.Message ?? '',
           schedule: r.schedule ?? r.Schedule ?? '',
           fee: r.fee ?? r.Fee ?? '',
-          status: String(r.status ?? r.Status ?? 'pending').toLowerCase(),
-          date: createdAt ? new Date(createdAt).toLocaleDateString() : '',
+          status: normalizeStatus(r.status ?? r.Status),
+          date:
+            createdDate && !Number.isNaN(createdDate.getTime())
+              ? createdDate.toLocaleDateString()
+              : '',
           cid,
         };
       });
       setRequests(mappedRequests);
 
-      const enrolled = Array.isArray(enrolledRes.data) ? enrolledRes.data : [];
+      const enrolled = toRows(enrolledRes.data);
+      console.log('TutorDashboard tutorId:', tutorId);
+      console.log('Tutor requests:', serverReqs.length, serverReqs[0]);
+      console.log('Tutor students:', enrolled.length, enrolled[0]);
 
       // Show only this tutor's assigned students, plus students from accepted requests.
       const byId = new Map();
+      // getTutorStudents currently hits the diary endpoint, so rows are diary entries
+      // (StudentName, ClassName, ClassSection) and may have no Sid. Build one card per student.
       enrolled.forEach((s) => {
-        const sid = s.sid ?? s.Sid;
-        if (sid != null) {
-          byId.set(String(sid), {
-            ...s,
+        const name = s.StudentName ?? s.studentName ?? s.sname ?? s.Sname;
+        if (!name) return;
+        const sid = s.sid ?? s.Sid ?? name; // falls back to the name when there is no id
+        const key = String(sid);
+        if (!byId.has(key)) {
+          byId.set(key, {
             sid,
-            sname: s.sname ?? s.Sname ?? `Student #${sid}`,
+            sname: name,
             cid: s.cid ?? s.Cid,
-            className: [s.cname ?? s.Cname, s.section ?? s.Section]
-              .filter(Boolean)
-              .join(' - ') || `Class ${s.cid ?? s.Cid ?? ''}`,
+            className:
+              [s.ClassName ?? s.cname ?? s.Cname, s.ClassSection ?? s.section ?? s.Section]
+                .filter(Boolean)
+                .join(' - ') || 'Class',
           });
         }
       });
@@ -200,7 +234,8 @@ export default function TutorDashboard({ navigation, route }) {
             try {
               const numId = Number(req.id);
               if (!isNaN(numId) && numId > 0) {
-                await updateTutorRequestStatus(numId, 'accepted');
+                // Backend accepts: pending | approved | rejected
+                await updateTutorRequestStatus(numId, 'approved');
               } else {
                 throw new Error('This request has no valid server ID.');
               }
@@ -216,7 +251,10 @@ export default function TutorDashboard({ navigation, route }) {
               );
             } catch (err) {
               console.log('Error accepting request:', err?.response?.data || err.message);
-              Alert.alert('Could not accept request', 'Please try again when you are connected to the server.');
+              Alert.alert(
+                'Could not accept request',
+                getErrorMessage(err, 'Please try again when you are connected to the server.')
+              );
             }
           },
         },
@@ -248,7 +286,10 @@ export default function TutorDashboard({ navigation, route }) {
               );
             } catch (err) {
               console.log('Error rejecting request:', err?.response?.data || err.message);
-              Alert.alert('Could not decline request', 'Please try again when you are connected to the server.');
+              Alert.alert(
+                'Could not decline request',
+                getErrorMessage(err, 'Please try again when you are connected to the server.')
+              );
             }
           },
         },
@@ -270,7 +311,10 @@ export default function TutorDashboard({ navigation, route }) {
       Alert.alert('Request Re-opened', 'This request is now back to pending status.');
     } catch (err) {
       console.log('Error reopening on server:', err?.response?.data || err.message);
-      Alert.alert('Could not reopen request', 'Please try again when you are connected to the server.');
+      Alert.alert(
+        'Could not reopen request',
+        getErrorMessage(err, 'Please try again when you are connected to the server.')
+      );
     }
   };
 
@@ -288,21 +332,45 @@ export default function TutorDashboard({ navigation, route }) {
   };
 
   // ── In-Screen Quick Diary Viewer ────────────────────
-  const openDiaryQuickView = async (student) => {
+  const openDiaryQuickView = (student) => {
     setSelectedStudentForDiary(student);
-    setDiaryModalVisible(true);
     setDiaryCategory('Homework');
-    fetchDiaryForStudent(student.sid || student.studentId, 'Homework');
+    setDiaryEntries([]); // avoid flashing the previous student's entries
+    setDiaryModalVisible(true);
+    fetchDiaryForStudent(student, 'Homework');
   };
 
-  const fetchDiaryForStudent = async (sid, category) => {
+  // The tutor endpoint returns all of the tutor's diary entries (no student id),
+  // so filter by student name and category on the client.
+  const fetchDiaryForStudent = async (student, category) => {
+    if (!tutorId) {
+      setDiaryEntries([]);
+      return;
+    }
     setLoadingDiary(true);
     try {
-      const res = await getStudentDiary(sid, category);
-      const data = Array.isArray(res.data) ? res.data : [];
-      setDiaryEntries(data);
+      const res = await getStudentDiarybyTutor(tutorId);
+      const rows = toRows(res.data);
+
+      // lowercase and strip all whitespace so "Home Work" == "HomeWork"
+      const norm = (v) => String(v ?? '').toLowerCase().replace(/\s+/g, '');
+      const studentName = norm(student?.sname ?? student?.studentName);
+      const wantedCategory = norm(category);
+
+      const filtered = rows
+        .filter((e) => {
+          const entryName = norm(e.StudentName ?? e.studentName);
+          const entryCategory = norm(e.Category ?? e.category);
+          return entryName === studentName && entryCategory === wantedCategory;
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.DDate ?? b.ddate ?? 0) - new Date(a.DDate ?? a.ddate ?? 0)
+        );
+
+      setDiaryEntries(filtered);
     } catch (err) {
-      console.log('Diary fetch error:', err.message);
+      console.log('Diary fetch error:', err?.response?.data || err.message);
       setDiaryEntries([]);
     } finally {
       setLoadingDiary(false);
@@ -312,10 +380,7 @@ export default function TutorDashboard({ navigation, route }) {
   const handleDiaryCategoryChange = (category) => {
     setDiaryCategory(category);
     if (selectedStudentForDiary) {
-      fetchDiaryForStudent(
-        selectedStudentForDiary.sid || selectedStudentForDiary.studentId,
-        category
-      );  
+      fetchDiaryForStudent(selectedStudentForDiary, category);
     }
   };
 
@@ -484,7 +549,7 @@ export default function TutorDashboard({ navigation, route }) {
     return (
       <TouchableOpacity
         style={styles.studentCard}
-        onPress={() => openStudentDiaryScreen(item)}
+        onPress={() => openDiaryQuickView(item)}
         activeOpacity={0.7}
       >
         <View style={styles.studentCardLeft}>
@@ -581,13 +646,13 @@ export default function TutorDashboard({ navigation, route }) {
 
       {/* ── PRIMARY 2-BUTTON SEGMENT NAVIGATION ── */}
       <View style={styles.segmentContainer}>
-        {/* Button 1: Check Requests */}
+        {/* Button 1: Open Parent Requests screen */}
         <TouchableOpacity
           style={[
             styles.segmentBtn,
             activeTab === 'requests' && styles.segmentBtnActive,
           ]}
-          onPress={() => setActiveTab('requests')}
+          onPress={() => navigation.navigate('parentRequest', { tutor })}
           activeOpacity={0.8}
         >
           <Text
@@ -794,7 +859,7 @@ export default function TutorDashboard({ navigation, route }) {
         </View>
       )}
 
-      {/* ── IN-SCREEN QUICK DIARY MODAL (OPTIONAL INSTANT VIEW) ── */}
+      {/* ── IN-SCREEN QUICK DIARY MODAL ── */}
       <Modal
         visible={diaryModalVisible}
         animationType="slide"
@@ -867,7 +932,7 @@ export default function TutorDashboard({ navigation, route }) {
             ) : diaryEntries.length === 0 ? (
               <View style={styles.modalEmpty}>
                 <Text style={styles.modalEmptyIcon}>📝</Text>
-                <Text style={styles.modalEmptyTitle}>No {diaryCategory} Today</Text>
+                <Text style={styles.modalEmptyTitle}>No {diaryCategory} Found</Text>
                 <Text style={styles.modalEmptyText}>
                   No active {diaryCategory.toLowerCase()} records found for this student.
                 </Text>
@@ -877,26 +942,32 @@ export default function TutorDashboard({ navigation, route }) {
                 style={styles.modalScroll}
                 contentContainerStyle={{ paddingBottom: 16 }}
               >
-                {diaryEntries.map((item, idx) => (
-                  <View key={item.did || idx} style={styles.diaryCard}>
-                    <View style={styles.diaryCardHeader}>
-                      <Text style={styles.diarySubject}>
-                        {item.sname || item.subject || 'Subject'}
-                      </Text>
-                      {item.ddate && (
-                        <Text style={styles.diaryDate}>
-                          {new Date(item.ddate).toLocaleDateString()}
+                {diaryEntries.map((item, idx) => {
+                  const ddate = item.DDate ?? item.ddate;
+                  const parsed = ddate ? new Date(ddate) : null;
+                  const classLine = [
+                    item.ClassName ?? item.className,
+                    item.ClassSection ?? item.classSection,
+                  ]
+                    .filter(Boolean)
+                    .join(' - ');
+                  return (
+                    <View key={item.Did ?? item.did ?? idx} style={styles.diaryCard}>
+                      <View style={styles.diaryCardHeader}>
+                        <Text style={styles.diarySubject}>
+                          {item.SubjectName ?? item.subjectName ?? 'Subject'}
                         </Text>
-                      )}
+                        {parsed && !Number.isNaN(parsed.getTime()) ? (
+                          <Text style={styles.diaryDate}>{parsed.toLocaleDateString()}</Text>
+                        ) : null}
+                      </View>
+                      <Text style={styles.diaryDesc}>
+                        {item.Description ?? item.description ?? 'No description'}
+                      </Text>
+                      {classLine ? <Text style={styles.diaryTeacher}>{classLine}</Text> : null}
                     </View>
-                    <Text style={styles.diaryDesc}>
-                      {item.description || 'No description'}
-                    </Text>
-                    {item.tname && (
-                      <Text style={styles.diaryTeacher}>Teacher: {item.tname}</Text>
-                    )}
-                  </View>
-                ))}
+                  );
+                })}
               </ScrollView>
             )}
 

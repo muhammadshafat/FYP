@@ -1,5 +1,8 @@
 import axios from 'axios';
 
+// Change the host if you test on a device:
+//   Android emulator -> http://10.0.2.2:5294/api
+//   Real phone       -> http://YOUR_PC_IP:5294/api
 const API = axios.create({
   baseURL: 'http://localhost:5294/api',
   headers: {
@@ -70,7 +73,6 @@ export const addtutor=(data)=>API.post('/Tutor',data);
 // 🔹 Tutor & Request APIs
 export const getAllTutors = () => API.get('/Tutor');
 export const getTutorsByClass = (cid) => API.get(`/Tutor/by-class/${cid}`);
-export const getTutorStudents = (tuid) => API.get(`/Tutor/${tuid}/students`);
 
 export const sendTutorRequest = (data) => API.post('/TutorRequest', data);
 export const getTutorRequests = (tuid) => API.get(`/TutorRequest/tutor/${tuid}`);
@@ -117,5 +119,50 @@ export const getEntities = (path) => API.get(`/${path}`);
 export const updateEntity = (path, id, data) => API.put(`/${path}/${id}`, data);
  
 export const deleteEntity = (path, id) => API.delete(`/${path}/${id}`);
+
+export const parentgetTutorsByClass = (cid, sid) =>
+  API.get(`/Tutor_school_request/tutor-requests/${cid}/${sid}`);
+
+
+export const bookedschedules = (tuid) =>
+  API.get(`/Parent_tutor_request/booked-schedules/${tuid}`);
+
+export const parentsendTutorRequest = (data) => API.post('/Parent_tutor_request', data);
+
+export const getParentRequests = (tuid) =>
+  API.get(`/Parent_tutor_request/${tuid}`);
+
+export const updateTutorRequestStatus = (id, status) =>
+API.put(`/Parent_tutor_request/update-status/${id}/${status}`);
+
+export const getTutorStudents = (tuid) =>
+  API.get(`/UpdateDiary/tutor-view-diary/${tuid}`);
+
+export const getStudentDiarybyTutor = (tuid) =>
+  API.get(`/UpdateDiary/tutor-view-diary/${tuid}`);
+
+export const principalsubmitTutorCourse= (data) =>
+  API.post('/Tutor_school_request', data);
+
+export const submitTutorCourse = (data) =>
+  API.post('/Tutor_school_request/create-by-principal', data);
+
+
+// 🔹 Upload voice note (returns { voiceNote, voiceUrl })
+export const uploadVoice = (uri) => {
+    const formData = new FormData();
+
+    formData.append('audio', {
+        uri,
+        name: `voice_${Date.now()}.m4a`,   // must end in .m4a (backend check)
+        type: 'audio/m4a',
+    });
+
+    return API.post('/Diary/upload-voice', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        transformRequest: (data) => data,   // stops axios mangling FormData in RN
+        timeout: 60000,
+    });
+};
 
 export default API;

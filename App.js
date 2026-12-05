@@ -27,9 +27,9 @@ import SelectTutor from "./Assert/CodeFile/Parent/SelectTutor";
 import registerPrincipal from "./Assert/CodeFile/Principal/registerPrincipal";
 import TutorRegister from "./Assert/CodeFile/Tutor/TutorRegistration";
 import RequestToSchool from "./Assert/CodeFile/Tutor/RequestToSchool";
-import TutorRequest from "./Assert/CodeFile/Principal/tutorRequest";
+import TutorRequest from "./Assert/CodeFile/Principal/tutorAssignClass";
 import TutorPool from "./Assert/CodeFile/Principal/TutorPool";
-
+import parentRequest from "./Assert/CodeFile/Tutor/parentRequest";
 const Stack = createNativeStackNavigator();
 
 const screens = [
@@ -59,6 +59,8 @@ const screens = [
   ["SelectTutor", SelectTutor],
   ["TutorRegister", TutorRegister],
   ["TutorPool", TutorPool], 
+ ["parentRequest", parentRequest],
+
 
 ];
 

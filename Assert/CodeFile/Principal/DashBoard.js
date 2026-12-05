@@ -1,4 +1,5 @@
-import React, { useState ,} from 'react';
+
+import React, { useState } from 'react';
 import {
     View,
     Text,
@@ -8,15 +9,11 @@ import {
     ScrollView,
     Platform,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialIcons';
-
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const BLUE = '#2979FF';
-const BLUE_DARK = '#1A56CC';
 const BLUE_LIGHT = '#E8F0FE';
-const BLUE_CARD = '#3D8EFF';
 const GRAY_BG = '#F2F4F7';
 const GRAY_BORDER = '#E0E4EA';
 const TEXT_DARK = '#1A2233';
@@ -34,6 +31,21 @@ const getFormattedDate = () => {
     });
 };
 
+// ─── Principal helper ─────────────────────────────────────────────────────────
+// Login can pass the principal under several names, or as the params themselves.
+const getPrincipalFromParams = (params) => {
+    const p = params ?? {};
+    const nested =
+        p.principal ?? p.principalData ?? p.user ?? p.loggedInUser ?? null;
+
+    if (nested && typeof nested === 'object') return nested;
+
+    // Login passed the principal object directly as params, e.g. { pid, pname, email }
+    if (p.pid ?? p.Pid ?? p.principalId ?? p.id) return p;
+
+    return {};
+};
+
 // ─── Management Grid Items ────────────────────────────────────────────────────
 const MANAGEMENT_ITEMS = [
     { id: 'create_teacher', label: 'Create Teacher', icon: '👤+', route: 'CreateTeacher' },
@@ -44,8 +56,7 @@ const MANAGEMENT_ITEMS = [
     { id: 'create_Parent', label: 'Create Parent', icon: '👤+', route: 'AddNewParent' },
     { id: 'create_Tutor', label: 'Create Tutor', icon: '👤+', route: 'AddNewTutor' },
     { id: 'tutor_requests', label: 'Tutor Requests', icon: '📩', route: 'TutorRequest' },
-{ id: 'tutor_Pool', label: 'Tutor Pool', icon: '🧑‍🏫', route: 'TutorPool' },
-
+    { id: 'tutor_Pool', label: 'Tutor Pool', icon: '🧑‍🏫', route: 'TutorPool' },
 ];
 
 // ─── Bottom Tab Config ────────────────────────────────────────────────────────
@@ -105,18 +116,34 @@ const card = StyleSheet.create({
 });
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
-const PrincipalDashboardScreen = ({ navigation }) => {
+const PrincipalDashboardScreen = ({ navigation, route }) => {
     const [activeTab, setActiveTab] = useState('Home');
 
-   const handleCardPress = (item) => {
-    navigation.navigate(item.route);
-};
+    // Principal object coming from Login (contains pid, name, email ...)
+    const principal = getPrincipalFromParams(route?.params);
 
-    // Split items into rows: first row = 2, second row = 2, third row = 1 (centred)
+    const principalName =
+        principal.pname ?? principal.Pname ?? principal.name ?? principal.Name ?? '';
+
+    const handleCardPress = (item) => {
+        // Every management screen receives the principal
+        navigation.navigate(item.route, { principal });
+    };
+
+    const handleLogout = () => {
+        navigation.reset({
+            index: 0,
+            routes: [{ name: 'Login' }],
+        });
+    };
+
+    // Rows of 2 (last row centred when it has a single card)
     const rows = [];
     for (let i = 0; i < MANAGEMENT_ITEMS.length; i += 2) {
         rows.push(MANAGEMENT_ITEMS.slice(i, i + 2));
     }
+
+    const avatarLetter = (principalName || 'P').trim().charAt(0).toUpperCase();
 
     return (
         <SafeAreaView style={s.safe}>
@@ -126,32 +153,15 @@ const PrincipalDashboardScreen = ({ navigation }) => {
             <View style={s.appBar}>
                 <View style={s.appBarLeft}>
                     <View style={s.avatar}>
-                        <Text style={s.avatarText}>P</Text>
+                        <Text style={s.avatarText}>{avatarLetter}</Text>
                     </View>
                     <Text style={s.appBarTitle}>Principal Dashboard</Text>
-               <View>
                 </View>
- <TouchableOpacity
-                  onPress={() =>
-                          navigation.reset({
-                              index: 0,
-                              routes: [{ name: 'Login' }],
-                          })
-                      }
-                  >
-                      <Text
-                          style={{
-                              color: '#DC2626',
-                              fontSize: 14,
-                              fontWeight: 'bold',
-                          }}
-                      >
-                          Logout
-                      </Text>
-                  </TouchableOpacity>
 
-</View></View>
-
+                <TouchableOpacity onPress={handleLogout} activeOpacity={0.7}>
+                    <Text style={s.logoutText}>Logout</Text>
+                </TouchableOpacity>
+            </View>
 
             <ScrollView
                 style={s.scroll}
@@ -161,7 +171,9 @@ const PrincipalDashboardScreen = ({ navigation }) => {
                 {/* ── Welcome Banner ── */}
                 <View style={s.banner}>
                     <View style={s.bannerLeft}>
-                        <Text style={s.bannerTitle}>Welcome, Principal</Text>
+                        <Text style={s.bannerTitle} numberOfLines={1}>
+                            Welcome, {principalName || 'Principal'}
+                        </Text>
                         <View style={s.bannerDateRow}>
                             <Text style={s.bannerDateIcon}>📅</Text>
                             <Text style={s.bannerDate}>{getFormattedDate()}</Text>
@@ -200,9 +212,6 @@ const PrincipalDashboardScreen = ({ navigation }) => {
                         </View>
                     ))}
                 </View>
-
-                {/* ── Bottom Nav Label ── */}
-                <Text style={s.bottomNavLabel}>Bottom Navigation Bar</Text>
 
                 <View style={{ height: 16 }} />
             </ScrollView>
@@ -272,23 +281,10 @@ const s = StyleSheet.create({
         color: TEXT_DARK,
         letterSpacing: 0.1,
     },
-    notifBtn: {
-        width: 36,
-        height: 36,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    notifIcon: { fontSize: 20 },
-    notifDot: {
-        position: 'absolute',
-        top: 4,
-        right: 4,
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        backgroundColor: '#FF3B30',
-        borderWidth: 1.5,
-        borderColor: WHITE,
+    logoutText: {
+        color: '#DC2626',
+        fontSize: 14,
+        fontWeight: 'bold',
     },
 
     // Scroll
@@ -311,7 +307,7 @@ const s = StyleSheet.create({
         shadowRadius: 14,
         elevation: 6,
     },
-    bannerLeft: { flex: 1 },
+    bannerLeft: { flex: 1, paddingRight: 10 },
     bannerTitle: {
         fontSize: 18,
         fontWeight: '800',
@@ -377,16 +373,6 @@ const s = StyleSheet.create({
     },
     gridRowCentered: {
         justifyContent: 'center',
-    },
-
-    // Bottom Nav Label
-    bottomNavLabel: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: TEXT_LIGHT,
-        textAlign: 'center',
-        letterSpacing: 0.3,
-        marginTop: 8,
     },
 
     // Tab Bar
