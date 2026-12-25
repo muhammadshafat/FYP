@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getParentRequests, updateTutorRequestStatus } from '../../services/api';
+import { formatSlotLabel } from '../../services/flexibleHours';
 
 const STATUS = {
   pending: { bg: '#FEF3C7', fg: '#92400E', label: 'Pending' },
@@ -35,22 +36,28 @@ const formatDate = (value) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
 };
 
-/* Accepts camelCase or PascalCase keys, same as TutorDashboard. */
+/* Accepts camelCase or PascalCase keys from Parent_tutor_requestDto. */
 const mapRequest = (r) => {
-  const sid = r.sid ?? r.Sid;
+  const sid = r.sid ?? r.Sid ?? r.stid ?? r.Stid;
   const cid = r.cid ?? r.Cid;
   const createdAt = r.createdAt ?? r.CreatedAt;
+  const startTime = r.startTime ?? r.StartTime;
+  const endTime = r.endTime ?? r.EndTime;
+  const slotLabel = startTime && endTime ? formatSlotLabel(startTime, endTime) : '';
   return {
     id: String(r.id ?? r.Id),
     studentId: sid,
-    studentName: r.studentName ?? r.StudentName ?? `Student #${sid}`,
-    className: r.className ?? r.ClassName ?? `Class ${cid}`,
+    studentName:
+      r.studentName ?? r.StudentName ?? r.stname ?? r.Stname ?? `Student #${sid}`,
+    className:
+      r.className ?? r.ClassName ?? r.classname ?? r.Classname ?? (cid ? `Class ${cid}` : 'Class'),
     parentId: r.parentId ?? r.ParentId ?? r.pid ?? r.Pid ?? null,
     parentName: r.parentName ?? r.ParentName ?? 'Parent',
     parentPhone: r.parentPhone ?? r.ParentPhone ?? '',
-    subject: r.subjectName ?? r.SubjectName ?? 'Course Tuition',
+    subject:
+      r.subjectName ?? r.SubjectName ?? r.subname ?? r.Subname ?? 'Course Tuition',
     message: r.message ?? r.Message ?? '',
-    schedule: r.schedule ?? r.Schedule ?? '',
+    schedule: r.schedule ?? r.Schedule ?? slotLabel,
     fee: r.fee ?? r.Fee ?? '',
     status: normalizeStatus(r.status ?? r.Status),
     date: formatDate(createdAt),

@@ -25,8 +25,13 @@ import {
   parentsendTutorRequest,
   getParentTutorRequests,
   bookedschedules,
-
+  getTutorFlexibleHours,
 } from '../../services/api';
+import {
+  normalizeFlexibleHoursList,
+  normalizeScheduleLabel,
+  toTimeSpan,
+} from '../../services/flexibleHours';
 
 // ------------------------------------------------
 // HELPERS
@@ -37,92 +42,9 @@ const getArray = (response) => {
   return Array.isArray(data) ? data : [];
 };
 
-const SCHEDULE_OPTIONS = [
-  '3 PM - 4 PM',
-  '4 PM - 5 PM',
-  '5 PM - 6 PM',
-  '6 PM - 7 PM',
-  '7 PM - 8 PM',
-  '8 PM - 9 PM',
-];
-
-// Convert different time formats into the same format.
-// Example: 15:00 - 16:00 becomes 3 PM - 4 PM.
-const formatTime = (value) => {
-  const time = String(value || '').trim().toUpperCase();
-
-  const match = time.match(
-    /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/
-  );
-
-  if (!match) return null;
-
-  let hour = Number(match[1]);
-  const minutes = Number(match[2] || 0);
-  const period = match[3];
-
-  if (minutes !== 0 || hour > 24 || hour < 0) return null;
-
-  if (period) {
-    if (hour < 1 || hour > 12) return null;
-
-    if (period === 'AM') {
-      hour = hour === 12 ? 0 : hour;
-    } else {
-      hour = hour === 12 ? 12 : hour + 12;
-    }
-  }
-
-  if (hour > 23) return null;
-
-  const displayHour = hour % 12 || 12;
-  const displayPeriod = hour >= 12 ? 'PM' : 'AM';
-
-  return `${displayHour} ${displayPeriod}`;
-};
-
-const normalizeSchedule = (value) => {
-  if (!value) return '';
-
-  const normalized = String(value)
-    .trim()
-    .toUpperCase()
-    .replace(/[–—]/g, '-')
-    .replace(/\s+/g, ' ');
-
-  const parts = normalized.split('-');
-
-  if (parts.length !== 2) {
-    return normalized;
-  }
-
-  const start = formatTime(parts[0]);
-  const end = formatTime(parts[1]);
-
-  if (!start || !end) {
-    return normalized;
-  }
-
-  return `${start} - ${end}`;
-};
-
 // Supports common API response shapes.
 const extractBookedSchedules = (response) => {
-  let data = response?.data ?? response;
-
-  if (data && !Array.isArray(data) && typeof data === 'object') {
-    if (Array.isArray(data.schedules)) {
-      data = data.schedules;
-    } else if (Array.isArray(data.bookedSchedules)) {
-      data = data.bookedSchedules;
-    } else if (Array.isArray(data.data)) {
-      data = data.data;
-    } else if (Array.isArray(data.result)) {
-      data = data.result;
-    } else {
-      throw new Error('Unexpected booked schedules API response.');
-    }
-  }
+  const data = response?.data ?? response;
 
   if (!Array.isArray(data)) {
     throw new Error('Booked schedules response is not an array.');
@@ -130,26 +52,33 @@ const extractBookedSchedules = (response) => {
 
   return data
     .map((item) => {
-      if (typeof item === 'string') {
-        return item;
-      }
+      if (typeof item === 'string') return item;
+      if (!item || typeof item !== 'object') return '';
 
-      if (!item || typeof item !== 'object') {
-        return '';
+      const schedule =
+        item.schedule && typeof item.schedule === 'object'
+          ? item.schedule
+          : item;
+
+      const startTime = schedule.startTime ?? schedule.StartTime;
+      const endTime = schedule.endTime ?? schedule.EndTime;
+
+      if (startTime != null && endTime != null) {
+        return `${startTime} - ${endTime}`;
       }
 
       return (
-        item.schedule ??
-        item.preferredSchedule ??
-        item.Schedule ??
-        item.PreferredSchedule ??
-        item.preferred_schedule ??
-        item.timeSlot ??
-        item.timeslot ??
+        schedule.schedule ??
+        schedule.preferredSchedule ??
+        schedule.Schedule ??
+        schedule.PreferredSchedule ??
+        schedule.preferred_schedule ??
+        schedule.timeSlot ??
+        schedule.timeslot ??
         ''
       );
     })
-    .map(value => String(value || '').trim())
+    .map((value) => String(value || '').trim())
     .filter(Boolean);
 };
 
@@ -230,7 +159,9 @@ const SelectTutorScreen = ({ navigation, route }) => {
   const [requestModalVisible, setRequestModalVisible] = useState(false);
   const [sendingRequest, setSendingRequest] = useState(false);
 
-  // Schedule states
+  // Schedule & Flexible Hours states
+  const [flexibleHoursByTutor, setFlexibleHoursByTutor] = useState({});
+  const [tutorFlexibleHours, setTutorFlexibleHours] = useState([]);
   const [preferredSchedule, setPreferredSchedule] = useState('');
   const [bookedSchedules, setBookedSchedules] = useState([]);
   const [loadingSchedules, setLoadingSchedules] = useState(false);
@@ -240,16 +171,16 @@ const SelectTutorScreen = ({ navigation, route }) => {
   const [loadingRequests, setLoadingRequests] = useState(false);
 
   // ------------------------------------------------
-  // AVAILABLE SCHEDULES
+  // AVAILABLE SCHEDULES (FROM TUTOR FLEXIBLE HOURS)
   // ------------------------------------------------
 
   const availableSchedules = useMemo(() => {
-    const booked = bookedSchedules.map(normalizeSchedule);
+    const booked = new Set(bookedSchedules.map(normalizeScheduleLabel));
 
-    return SCHEDULE_OPTIONS.filter(
-      schedule => !booked.includes(normalizeSchedule(schedule))
+    return tutorFlexibleHours.filter(
+      (slot) => !booked.has(normalizeScheduleLabel(slot.label))
     );
-  }, [bookedSchedules]);
+  }, [tutorFlexibleHours, bookedSchedules]);
 
   // ------------------------------------------------
   // NORMALIZE SUBJECT DATA
@@ -280,7 +211,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
   // NORMALIZE TUTOR DATA
   // ------------------------------------------------
 
-  const normalizeTutors = (response) => {
+  const normalizeTutors = useCallback((response) => {
     return getArray(response)
       .map((tutor) => ({
         ...tutor,
@@ -335,7 +266,34 @@ const SelectTutorScreen = ({ navigation, route }) => {
         ),
       }))
       .filter(tutor => tutor.tuid > 0);
-  };
+  }, [className]);
+
+  const loadFlexibleHoursForTutors = useCallback(async (tutorList) => {
+    const uniqueIds = Array.from(
+      new Set((tutorList || []).map((t) => Number(t.tuid)).filter((id) => id > 0))
+    );
+    if (uniqueIds.length === 0) return;
+
+    const results = await Promise.all(
+      uniqueIds.map(async (tuid) => {
+        try {
+          const res = await getTutorFlexibleHours(tuid);
+          return [tuid, normalizeFlexibleHoursList(res?.data)];
+        } catch (err) {
+          console.log(`Flexible hours fetch error for tutor ${tuid}:`, err?.message);
+          return [tuid, []];
+        }
+      })
+    );
+
+    setFlexibleHoursByTutor((prev) => {
+      const next = { ...prev };
+      results.forEach(([tuid, slots]) => {
+        next[tuid] = slots;
+      });
+      return next;
+    });
+  }, []);
 
   // ------------------------------------------------
   // LOAD TUTORS USING CLASS ID AND SUBJECT ID
@@ -367,6 +325,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
 
       const tutorData = normalizeTutors(response);
       setTutors(tutorData);
+      loadFlexibleHoursForTutors(tutorData);
 
       console.log('Tutor API Response:', response?.data);
       console.log('Normalized Tutors:', tutorData);
@@ -436,6 +395,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
 
       const tutorData = normalizeTutors(tutorResponse);
       setTutors(tutorData);
+      loadFlexibleHoursForTutors(tutorData);
 
       console.log('Selected Class ID:', cid);
       console.log('Selected Subject ID:', firstSubject.sid);
@@ -460,7 +420,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
       setLoadingSubjects(false);
       setLoadingTutors(false);
     }
-  }, [classId]);
+  }, [classId, loadFlexibleHoursForTutors, normalizeTutors]);
 
   // ------------------------------------------------
   // SELECT SUBJECT AND LOAD MATCHING TUTORS
@@ -512,13 +472,14 @@ const SelectTutorScreen = ({ navigation, route }) => {
   }, [pid]);
 
   // ------------------------------------------------
-  // FETCH BOOKED SCHEDULES FOR SELECTED TUTOR
+  // FETCH FLEXIBLE HOURS & BOOKED SCHEDULES FOR TUTOR
   // ------------------------------------------------
 
   const fetchBookedSchedules = async (tuid) => {
     const tutorID = Number(tuid);
 
     if (!tutorID || tutorID <= 0) {
+      setTutorFlexibleHours([]);
       setBookedSchedules([]);
       setScheduleError(true);
       return;
@@ -530,33 +491,30 @@ const SelectTutorScreen = ({ navigation, route }) => {
       setBookedSchedules([]);
       setPreferredSchedule('');
 
-      console.log('Fetching booked schedules for Tutor ID:', tutorID);
+      console.log('Fetching flexible hours & booked schedules for Tutor ID:', tutorID);
 
-      const response = await bookedschedules(tutorID);
+      const [flexRes, bookedRes] = await Promise.all([
+        getTutorFlexibleHours(tutorID),
+        bookedschedules(tutorID),
+      ]);
 
-      console.log('Booked Schedules API Response:', response?.data ?? response);
+      const flexSlots = normalizeFlexibleHoursList(flexRes?.data);
+      const booked = extractBookedSchedules(bookedRes);
 
-      const booked = extractBookedSchedules(response);
-
+      setTutorFlexibleHours(flexSlots);
+      setFlexibleHoursByTutor((prev) => ({ ...prev, [tutorID]: flexSlots }));
       setBookedSchedules(booked);
 
+      console.log('Tutor flexible hours:', flexSlots);
       console.log('Booked schedules:', booked);
-      console.log(
-        'Available schedules:',
-        SCHEDULE_OPTIONS.filter(
-          schedule =>
-            !booked
-              .map(normalizeSchedule)
-              .includes(normalizeSchedule(schedule))
-        )
-      );
 
     } catch (error) {
       console.log(
-        'Booked schedules error:',
+        'Schedules fetch error:',
         error?.response?.data || error.message
       );
 
+      setTutorFlexibleHours([]);
       setBookedSchedules([]);
       setScheduleError(true);
 
@@ -646,6 +604,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
     }
 
     setSelectedTutor(tutor);
+    setTutorFlexibleHours(flexibleHoursByTutor[tutor.tuid] || []);
     setPreferredSchedule('');
     setBookedSchedules([]);
     setScheduleError(false);
@@ -658,153 +617,167 @@ const SelectTutorScreen = ({ navigation, route }) => {
   // SEND TUTOR REQUEST
   // ------------------------------------------------
 
-  
-const handleSendRequest = async () => {
-  if (!selectedTutor || !selectedSubject) {
-    Alert.alert('Error', 'Please select a tutor and subject.');
-    return;
-  }
+  const handleSendRequest = async () => {
+    if (!selectedTutor || !selectedSubject) {
+      Alert.alert('Error', 'Please select a tutor and subject.');
+      return;
+    }
 
-  if (!studentId || !preferredSchedule) {
-    Alert.alert('Error', 'Student ID and schedule are required.');
-    return;
-  }
+    if (!studentId || !preferredSchedule) {
+      Alert.alert('Error', 'Please select one of the tutor’s flexible hours.');
+      return;
+    }
 
-  if (loadingSchedules || scheduleError) {
-    Alert.alert('Error', 'Please load tutor schedules first.');
-    return;
-  }
+    if (loadingSchedules || scheduleError) {
+      Alert.alert('Error', 'Please load tutor flexible hours first.');
+      return;
+    }
 
-  if (!availableSchedules.includes(preferredSchedule)) {
-    Alert.alert('Unavailable', 'Please select an available schedule.');
-    return;
-  }
+    const chosenSlot = availableSchedules.find(
+      (slot) => slot.label === preferredSchedule
+    );
+    if (!chosenSlot) {
+      Alert.alert('Unavailable', 'Please select an available flexible hour.');
+      return;
+    }
 
-  // Split selected schedule
-  const [start, end] = preferredSchedule.split('-').map(t => t.trim());
+    const startTime = toTimeSpan(chosenSlot.startTime);
+    const endTime = toTimeSpan(chosenSlot.endTime);
 
-  // Convert 3 PM into 15:00:00
-  const convertToTimeSpan = (time) => {
-    const [hourText, period] = time.split(' ');
-    let hour = Number(hourText);
+    // Payload matching Parent_tutor_requestDto
+    const payload = {
+      tuid: Number(selectedTutor.tuid),
+      stid: Number(studentId),
+      subid: Number(selectedSubject.sid),
+      startTime,
+      endTime,
+      status: 'pending',
+    };
 
-    if (period === 'PM' && hour !== 12) hour += 12;
-    if (period === 'AM' && hour === 12) hour = 0;
+    try {
+      setSendingRequest(true);
 
-    return `${String(hour).padStart(2, '0')}:00:00`;
+      console.log('Tutor Request Payload:', payload);
+
+      await parentsendTutorRequest(payload);
+
+      Alert.alert(
+        'Success',
+        'Your tutor request has been sent successfully.'
+      );
+
+      setRequestModalVisible(false);
+      setSelectedTutor(null);
+      setPreferredSchedule('');
+
+      await fetchSentRequests();
+
+    } catch (error) {
+      console.log(
+        'Send tutor request error:',
+        error?.response?.data || error.message
+      );
+
+      Alert.alert(
+        'Request Failed',
+        error?.response?.data?.message ||
+        'Unable to send tutor request. Please try again.'
+      );
+
+    } finally {
+      setSendingRequest(false);
+    }
   };
-
-  // Payload matching Parent_tutor_requestDto
-  const payload = {
-    tuid: Number(selectedTutor.tuid),
-    stid: Number(studentId),
-    subid: Number(selectedSubject.sid),
-    startTime: convertToTimeSpan(start),
-    endTime: convertToTimeSpan(end),
-    status: 'pending',
-  };
-
-  try {
-    setSendingRequest(true);
-
-    console.log('Tutor Request Payload:', payload);
-
-    await parentsendTutorRequest(payload);
-
-    Alert.alert(
-      'Success',
-      'Your tutor request has been sent successfully.'
-    );
-
-    setRequestModalVisible(false);
-    setSelectedTutor(null);
-    setPreferredSchedule('');
-
-    await fetchSentRequests();
-
-  } catch (error) {
-    console.log(
-      'Send tutor request error:',
-      error?.response?.data || error.message
-    );
-
-    Alert.alert(
-      'Request Failed',
-      error?.response?.data?.message ||
-      'Unable to send tutor request. Please try again.'
-    );
-
-  } finally {
-    setSendingRequest(false);
-  }
-};
-
 
   // ------------------------------------------------
   // TUTOR CARD
   // ------------------------------------------------
 
-  const renderTutor = ({ item }) => (
-    <View style={styles.tutorCard}>
+  const renderTutor = ({ item }) => {
+    const flexSlots = flexibleHoursByTutor[item.tuid] || [];
 
-      <View style={styles.tutorCardHeader}>
-        <View style={styles.tutorAvatar}>
-          <Text style={styles.tutorAvatarText}>
-            {item.name?.charAt(0)?.toUpperCase() || 'T'}
+    return (
+      <View style={styles.tutorCard}>
+
+        <View style={styles.tutorCardHeader}>
+          <View style={styles.tutorAvatar}>
+            <Text style={styles.tutorAvatarText}>
+              {item.name?.charAt(0)?.toUpperCase() || 'T'}
+            </Text>
+          </View>
+
+          <View style={styles.tutorInfo}>
+            <Text style={styles.tutorName}>
+              {item.name}
+            </Text>
+
+            <Text style={styles.tutorEmail}>
+              {item.email || 'Email not available'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.tutorDetails}>
+          <Text style={styles.detailText}>
+            Qualification: {item.qualification}
+          </Text>
+
+          <Text style={styles.detailText}>
+            Experience: {item.experience}
           </Text>
         </View>
 
-        <View style={styles.tutorInfo}>
-          <Text style={styles.tutorName}>
-            {item.name}
+        <View style={styles.tutorClassBox}>
+          <Text style={styles.courseHeading}>
+            Course Details
           </Text>
 
-          <Text style={styles.tutorEmail}>
-            {item.email || 'Email not available'}
+          <Text style={styles.tutorClassText}>
+            Class: {item.className}
+            {item.classSection ? ` (${item.classSection})` : ''}
+          </Text>
+
+          <Text style={styles.tutorClassText}>
+            Subject: {item.subjectName}
+          </Text>
+
+          <Text style={styles.feeText}>
+            Monthly Fee: Rs. {item.feePerMonth.toLocaleString('en-PK')}
           </Text>
         </View>
+
+        <View style={styles.flexCardBox}>
+          <Text style={styles.flexCardHeading}>Flexible Hours</Text>
+          {flexSlots.length > 0 ? (
+            <View style={styles.flexCardChips}>
+              {flexSlots.map((slot) => (
+                <View
+                  key={`${item.tuid}-${slot.startTime}-${slot.endTime}`}
+                  style={styles.flexCardChip}
+                >
+                  <Text style={styles.flexCardChipText}>{slot.label}</Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.flexCardEmpty}>
+              Flexible hours not set by tutor yet
+            </Text>
+          )}
+        </View>
+
+        <TouchableOpacity
+          style={styles.requestButton}
+          onPress={() => openRequestModal(item)}
+        >
+          <Text style={styles.requestButtonText}>
+            Send Tutor Request
+          </Text>
+        </TouchableOpacity>
+
       </View>
-
-      <View style={styles.tutorDetails}>
-        <Text style={styles.detailText}>
-          Qualification: {item.qualification}
-        </Text>
-
-        <Text style={styles.detailText}>
-          Experience: {item.experience}
-        </Text>
-      </View>
-
-      <View style={styles.tutorClassBox}>
-        <Text style={styles.courseHeading}>
-          Course Details
-        </Text>
-
-        <Text style={styles.tutorClassText}>
-          Class: {item.className}
-          {item.classSection ? ` (${item.classSection})` : ''}
-        </Text>
-
-        <Text style={styles.tutorClassText}>
-          Subject: {item.subjectName}
-        </Text>
-
-        <Text style={styles.feeText}>
-          Monthly Fee: Rs. {item.feePerMonth.toLocaleString('en-PK')}
-        </Text>
-      </View>
-
-      <TouchableOpacity
-        style={styles.requestButton}
-        onPress={() => openRequestModal(item)}
-      >
-        <Text style={styles.requestButtonText}>
-          Send Tutor Request
-        </Text>
-      </TouchableOpacity>
-
-    </View>
-  );
+    );
+  };
 
   // ------------------------------------------------
   // SENT REQUEST CARD
@@ -1132,10 +1105,10 @@ const handleSendRequest = async () => {
                 </Text>
               </View>
 
-              {/* PREFERRED SCHEDULE */}
+              {/* TUTOR FLEXIBLE HOURS */}
 
               <Text style={styles.inputLabel}>
-                Preferred Schedule
+                Tutor Flexible Hours
               </Text>
 
               {loadingSchedules ? (
@@ -1145,13 +1118,13 @@ const handleSendRequest = async () => {
                     color="#173B68"
                   />
                   <Text style={styles.scheduleLoadingText}>
-                    Checking available schedules...
+                    Loading flexible hours...
                   </Text>
                 </View>
               ) : scheduleError ? (
                 <View>
                   <Text style={styles.noScheduleText}>
-                    Unable to load schedules.
+                    Unable to load flexible hours.
                   </Text>
 
                   <TouchableOpacity
@@ -1163,30 +1136,34 @@ const handleSendRequest = async () => {
                     </Text>
                   </TouchableOpacity>
                 </View>
+              ) : tutorFlexibleHours.length === 0 ? (
+                <Text style={styles.noScheduleText}>
+                  This tutor has not set any flexible hours yet.
+                </Text>
               ) : availableSchedules.length === 0 ? (
                 <Text style={styles.noScheduleText}>
-                  No available schedules for this tutor.
+                  All flexible hours for this tutor are currently booked.
                 </Text>
               ) : (
                 <View style={styles.scheduleContainer}>
-                  {availableSchedules.map(schedule => (
+                  {availableSchedules.map((slot) => (
                     <TouchableOpacity
-                      key={schedule}
+                      key={`${slot.startTime}-${slot.endTime}`}
                       style={[
                         styles.scheduleButton,
-                        preferredSchedule === schedule &&
+                        preferredSchedule === slot.label &&
                           styles.selectedScheduleButton,
                       ]}
-                      onPress={() => setPreferredSchedule(schedule)}
+                      onPress={() => setPreferredSchedule(slot.label)}
                     >
                       <Text
                         style={[
                           styles.scheduleButtonText,
-                          preferredSchedule === schedule &&
+                          preferredSchedule === slot.label &&
                             styles.selectedScheduleButtonText,
                         ]}
                       >
-                        {schedule}
+                        {slot.label}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -1674,6 +1651,49 @@ const styles = StyleSheet.create({
     color: '#666666',
     fontSize: 14,
     fontWeight: '600',
+  },
+
+  flexCardBox: {
+    marginTop: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    padding: 10,
+  },
+
+  flexCardHeading: {
+    color: '#173B68',
+    fontSize: 13,
+    fontWeight: 'bold',
+    marginBottom: 6,
+  },
+
+  flexCardChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+
+  flexCardChip: {
+    backgroundColor: '#EAF1FA',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+
+  flexCardChipText: {
+    color: '#173B68',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  flexCardEmpty: {
+    color: '#777777',
+    fontSize: 12,
+    fontStyle: 'italic',
   },
 });
   

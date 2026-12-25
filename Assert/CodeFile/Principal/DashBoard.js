@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React from 'react';
 import {
     View,
     Text,
@@ -7,7 +7,6 @@ import {
     TouchableOpacity,
     StatusBar,
     ScrollView,
-    Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -48,23 +47,17 @@ const getPrincipalFromParams = (params) => {
 
 // ─── Management Grid Items ────────────────────────────────────────────────────
 const MANAGEMENT_ITEMS = [
-    { id: 'create_teacher', label: 'Create Teacher', icon: '👤+', route: 'CreateTeacher' },
-    { id: 'manage_classes', label: 'Manage Classes', icon: '🗂️', route: 'ManageClasses' },
+    { id: 'create_teacher', label: 'Manage Teachers', icon: '👤', route: 'CreateTeacher' },
+    { id: 'create_Class', label: 'Classes & Sections', icon: '🏫', route: 'AddNewClass' },
+    { id: 'manage_classes', label: 'Class Teachers', icon: '🗂️', route: 'ManageClasses' },
     { id: 'assign_teachers', label: 'Assign Teachers', icon: '📋', route: 'AssignTeacher' },
-    { id: 'complaints', label: 'Complaints', icon: '💬', route: 'Complaints' },
-    { id: 'create_student', label: 'Create Student', icon: '🎓+', route: 'AddNewStudent' },
-    { id: 'create_Parent', label: 'Create Parent', icon: '👤+', route: 'AddNewParent' },
-    { id: 'create_Tutor', label: 'Create Tutor', icon: '👤+', route: 'AddNewTutor' },
+    { id: 'complaints', label: 'Complaints', icon: '💬', route: 'viewcomplaint' },
+    { id: 'create_student', label: 'Manage Students', icon: '🎓', route: 'AddNewStudent' },
+    { id: 'create_Parent', label: 'Manage Parents', icon: '👪', route: 'AddNewParent' },
+    { id: 'create_Tutor', label: 'Manage Tutors', icon: '🧑‍🏫', route: 'AddNewTutor' },
     { id: 'tutor_requests', label: 'Tutor Requests', icon: '📩', route: 'TutorRequest' },
-    { id: 'tutor_Pool', label: 'Tutor Pool', icon: '🧑‍🏫', route: 'TutorPool' },
-];
-
-// ─── Bottom Tab Config ────────────────────────────────────────────────────────
-const TABS = [
-    { key: 'Home', icon: '🏠' },
-    { key: 'Diary', icon: '📖' },
-    { key: 'Complaints', icon: '💬' },
-    { key: 'Profile', icon: '👤' },
+    { id: 'tutor_Pool', label: 'Tutor Pool', icon: '✅', route: 'TutorPool' },
+    { id: 'notifications', label: 'Send Notifications', icon: '🔔', route: 'PrincipalNotifications' },
 ];
 
 // ─── Management Card ──────────────────────────────────────────────────────────
@@ -117,8 +110,6 @@ const card = StyleSheet.create({
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 const PrincipalDashboardScreen = ({ navigation, route }) => {
-    const [activeTab, setActiveTab] = useState('Home');
-
     // Principal object coming from Login (contains pid, name, email ...)
     const principal = getPrincipalFromParams(route?.params);
 
@@ -215,26 +206,6 @@ const PrincipalDashboardScreen = ({ navigation, route }) => {
 
                 <View style={{ height: 16 }} />
             </ScrollView>
-
-            {/* ── Bottom Tab Bar ── */}
-            <View style={s.tabBar}>
-                {TABS.map((tab) => (
-                    <TouchableOpacity
-                        key={tab.key}
-                        style={s.tabItem}
-                        onPress={() => setActiveTab(tab.key)}
-                        activeOpacity={0.7}
-                    >
-                        <Text style={[s.tabIcon, activeTab === tab.key && s.tabIconActive]}>
-                            {tab.icon}
-                        </Text>
-                        <Text style={[s.tabLabel, activeTab === tab.key && s.tabLabelActive]}>
-                            {tab.key}
-                        </Text>
-                        {activeTab === tab.key && <View style={s.tabIndicator} />}
-                    </TouchableOpacity>
-                ))}
-            </View>
         </SafeAreaView>
     );
 };
@@ -373,48 +344,6 @@ const s = StyleSheet.create({
     },
     gridRowCentered: {
         justifyContent: 'center',
-    },
-
-    // Tab Bar
-    tabBar: {
-        flexDirection: 'row',
-        backgroundColor: WHITE,
-        borderTopWidth: 1,
-        borderTopColor: GRAY_BORDER,
-        paddingBottom: Platform.OS === 'ios' ? 20 : 8,
-        paddingTop: 8,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-        elevation: 8,
-    },
-    tabItem: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 3,
-        position: 'relative',
-    },
-    tabIcon: {
-        fontSize: 20,
-        opacity: 0.4,
-    },
-    tabIconActive: { opacity: 1 },
-    tabLabel: {
-        fontSize: 10,
-        fontWeight: '600',
-        color: TEXT_LIGHT,
-        letterSpacing: 0.3,
-    },
-    tabLabelActive: { color: BLUE },
-    tabIndicator: {
-        position: 'absolute',
-        top: -8,
-        width: 20,
-        height: 3,
-        borderRadius: 2,
-        backgroundColor: BLUE,
     },
 });
 

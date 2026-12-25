@@ -30,6 +30,12 @@ import RequestToSchool from "./Assert/CodeFile/Tutor/RequestToSchool";
 import TutorRequest from "./Assert/CodeFile/Principal/tutorAssignClass";
 import TutorPool from "./Assert/CodeFile/Principal/TutorPool";
 import parentRequest from "./Assert/CodeFile/Tutor/parentRequest";
+import PrincipalNotifications from "./Assert/CodeFile/Principal/PrincipalNotifications";
+import NotificationInbox from "./Assert/CodeFile/NotificationInbox";
+import ManageClasses from "./Assert/CodeFile/Principal/ManageClasses";
+import AddNewClass from "./Assert/CodeFile/Principal/AddNewClass";
+import TeacherComplaints from "./Assert/CodeFile/Teacher/TeacherComplaints";
+
 const Stack = createNativeStackNavigator();
 
 const screens = [
@@ -59,8 +65,12 @@ const screens = [
   ["SelectTutor", SelectTutor],
   ["TutorRegister", TutorRegister],
   ["TutorPool", TutorPool], 
+  ["PrincipalNotifications", PrincipalNotifications],
+  ["notificationinbox", NotificationInbox],
  ["parentRequest", parentRequest],
-
+  ["ManageClasses", ManageClasses],
+  ["AddNewClass", AddNewClass],
+  ["TeacherComplaints", TeacherComplaints],
 
 ];
 

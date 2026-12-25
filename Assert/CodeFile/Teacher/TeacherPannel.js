@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -8,14 +8,7 @@ import {
     Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-// ─── Bottom Tab Items ───────────────────────
-const TABS = [
-    { id: 'home', label: 'HOME', icon: '🏠' },
-    { id: 'diary', label: 'DIARY', icon: '📖' },
-    { id: 'students', label: 'STUDENTS', icon: '👥' },
-    { id: 'profile', label: 'PROFILE', icon: '👤' },
-];
+import { getRecipientNotifications, getTeacherComplaints } from '../../services/api'; // adjust path to your api.js
 
 // ─── Action Cards ───────────────────────────
 const ACTIONS = [
@@ -34,20 +27,60 @@ const ACTIONS = [
 ];
 
 export default function TeacherPanelScreen({ navigation, route }) {
-    const { teacher } = route.params;
-    const [activeTab, setActiveTab] = useState('diary');
+    const teacher = route?.params?.teacher;
+    const tid = teacher?.tid;
+
+    const [unreadCount, setUnreadCount] = useState(0);
+    const [pendingComplaints, setPendingComplaints] = useState(0);
+
+    // ── Unread count & pending complaints: loads on open and on return ──
+    const loadUnreadCount = useCallback(async () => {
+        if (tid === undefined || tid === null) return;
+        try {
+            const [notifRes, compRes] = await Promise.all([
+                getRecipientNotifications('teacher', String(tid)).catch(() => ({ data: [] })),
+                getTeacherComplaints(tid, 'Pending').catch(() => ({ data: [] })),
+            ]);
+            const list = Array.isArray(notifRes?.data) ? notifRes.data : [];
+            setUnreadCount(list.filter((n) => !n.isRead && !n.IsRead).length);
+            const compList = Array.isArray(compRes?.data) ? compRes.data : [];
+            setPendingComplaints(compList.length);
+        } catch (err) {
+            console.log('Dashboard count error:', err?.response?.data || err?.message);
+        }
+    }, [tid]);
+
+    useEffect(() => {
+        loadUnreadCount();
+        const unsubscribe = navigation.addListener('focus', loadUnreadCount);
+        return unsubscribe;
+    }, [navigation, loadUnreadCount]);
+
+    // ── Opens the inbox with the teacher object AND the teacher id ──
+    const openNotifications = () => {
+        navigation.navigate('notificationinbox', {
+            role: 'teacher',
+            teacher,
+            teacherId: tid,
+        });
+    };
+
+    const openComplaints = () => {
+        navigation.navigate('TeacherComplaints', {
+            teacher,
+            teacherId: tid,
+        });
+    };
 
     const handleAction = (id) => {
         if (id === 'add') {
-            navigation.navigate('addnewdairy', { teacher })
+            navigation.navigate('addnewdairy', { teacher });
         } else {
-            navigation.replace('teacherdiaryview', { teacher })
+            navigation.replace('teacherdiaryview', { teacher });
         }
     };
 
-    const handleTabPress = (id) => {
-        setActiveTab(id);
-    };
+    const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
 
     return (
         <SafeAreaView style={styles.safeArea}>
@@ -55,31 +88,35 @@ export default function TeacherPanelScreen({ navigation, route }) {
 
             {/* ── Header ── */}
             <View style={styles.header}>
-                
-                   
-                
-                
-                    <Text style={styles.backText}> Teacher Panel</Text>
-                
+                <Text style={styles.backText}>Teacher Panel</Text>
 
-                <TouchableOpacity
-                  onPress={() =>
-                          navigation.reset({
-                              index: 0,
-                              routes: [{ name: 'Login' }],
-                          })
-                      }
-                  >
-                      <Text
-                          style={{
-                              color: '#DC2626',
-                              fontSize: 14,
-                              fontWeight: 'bold',
-                          }}
-                      >
-                          Logout
-                      </Text>
-                  </TouchableOpacity>
+                <View style={styles.headerRight}>
+                    {/* Notification bell */}
+                    <TouchableOpacity
+                        accessibilityLabel="Open notifications"
+                        style={styles.bellButton}
+                        onPress={openNotifications}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={styles.bellIcon}>🔔</Text>
+                        {unreadCount > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>{badgeText}</Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        onPress={() =>
+                            navigation.reset({
+                                index: 0,
+                                routes: [{ name: 'Login' }],
+                            })
+                        }
+                    >
+                        <Text style={styles.logoutText}>Logout</Text>
+                    </TouchableOpacity>
+                </View>
             </View>
 
             {/* ── Pink divider ── */}
@@ -87,10 +124,8 @@ export default function TeacherPanelScreen({ navigation, route }) {
 
             {/* ── Welcome ── */}
             <View style={styles.welcomeSection}>
-                <Text style={styles.welcomeTitle}> Welcome {teacher?.tname}</Text>
-                <Text style={styles.welcomeSub}>
-                    Manage your classroom activities
-                </Text>
+                <Text style={styles.welcomeTitle}>Welcome {teacher?.tname}</Text>
+                <Text style={styles.welcomeSub}>Manage your classroom activities</Text>
             </View>
 
             {/* ── Action Cards ── */}
@@ -108,28 +143,58 @@ export default function TeacherPanelScreen({ navigation, route }) {
                         <Text style={styles.cardDesc}>{action.description}</Text>
                     </TouchableOpacity>
                 ))}
-            </View>
 
-            {/* ── Bottom Nav ── */}
-            <View style={styles.bottomNav}>
-                {TABS.map((tab) => {
-                    const isActive = activeTab === tab.id;
-                    return (
-                        <TouchableOpacity
-                            key={tab.id}
-                            style={styles.tabItem}
-                            onPress={() => handleTabPress(tab.id)}
-                        >
-                            <Text style={[styles.tabIcon, isActive && styles.tabIconActive]}>
-                                {tab.icon}
-                            </Text>
-                            <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>
-                                {tab.label}
-                            </Text>
-                            {isActive && <View style={styles.tabIndicator} />}
-                        </TouchableOpacity>
-                    );
-                })}
+                {/* ── Notifications card ── */}
+                <TouchableOpacity
+                    style={styles.notifCard}
+                    onPress={openNotifications}
+                    activeOpacity={0.8}
+                >
+                    <View style={styles.notifIconCircle}>
+                        <Text style={styles.notifIconText}>🔔</Text>
+                    </View>
+                    <View style={styles.notifCopy}>
+                        <Text style={styles.notifTitle}>Notifications</Text>
+                        <Text style={styles.notifDesc}>
+                            {unreadCount > 0
+                                ? `${unreadCount} unread from the principal`
+                                : 'Messages from the principal'}
+                        </Text>
+                    </View>
+                    {unreadCount > 0 ? (
+                        <View style={styles.unreadPill}>
+                            <Text style={styles.unreadPillText}>{badgeText} new</Text>
+                        </View>
+                    ) : (
+                        <Text style={styles.chevron}>›</Text>
+                    )}
+                </TouchableOpacity>
+
+                {/* ── Complaints card ── */}
+                <TouchableOpacity
+                    style={styles.notifCard}
+                    onPress={openComplaints}
+                    activeOpacity={0.8}
+                >
+                    <View style={styles.notifIconCircle}>
+                        <Text style={styles.notifIconText}>⚠️</Text>
+                    </View>
+                    <View style={styles.notifCopy}>
+                        <Text style={styles.notifTitle}>Parent Complaints</Text>
+                        <Text style={styles.notifDesc}>
+                            {pendingComplaints > 0
+                                ? `${pendingComplaints} pending complaint${pendingComplaints > 1 ? 's' : ''}`
+                                : 'Class, subject & behavior reports'}
+                        </Text>
+                    </View>
+                    {pendingComplaints > 0 ? (
+                        <View style={styles.unreadPill}>
+                            <Text style={styles.unreadPillText}>{pendingComplaints} pending</Text>
+                        </View>
+                    ) : (
+                        <Text style={styles.chevron}>›</Text>
+                    )}
+                </TouchableOpacity>
             </View>
         </SafeAreaView>
     );
@@ -143,6 +208,7 @@ const DARK_TEXT = '#1C2D3E';
 const GREY_TEXT = '#7E9BB5';
 const BORDER = '#D5E6F3';
 const PINK = '#E91E8C';
+const RED = '#DC2626';
 
 const styles = StyleSheet.create({
     safeArea: {
@@ -159,27 +225,47 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
         backgroundColor: WHITE,
     },
-
-    backBtn: {
+    headerRight: {
         flexDirection: 'row',
         alignItems: 'center',
+        gap: 14,
     },
-
-    backIcon: {
-        fontSize: 28,
-        color: DARK_TEXT,
-        marginRight: 4,
-    },
-
     backText: {
         fontSize: 15,
         fontWeight: '700',
         color: DARK_TEXT,
     },
-
-    bellIcon: {
-        fontSize: 20,
+    logoutText: {
+        color: RED,
+        fontSize: 14,
+        fontWeight: 'bold',
     },
+
+    // Bell
+    bellButton: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#E8F0FE',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    bellIcon: { fontSize: 18 },
+    badge: {
+        position: 'absolute',
+        top: -4,
+        right: -4,
+        minWidth: 18,
+        height: 18,
+        borderRadius: 9,
+        paddingHorizontal: 4,
+        backgroundColor: RED,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+        borderColor: WHITE,
+    },
+    badgeText: { color: WHITE, fontSize: 10, fontWeight: 'bold' },
 
     headerDivider: {
         height: 3,
@@ -194,13 +280,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingVertical: 20,
     },
-
     welcomeTitle: {
         fontSize: 22,
         fontWeight: '700',
         color: DARK_TEXT,
     },
-
     welcomeSub: {
         fontSize: 13,
         color: GREY_TEXT,
@@ -212,7 +296,6 @@ const styles = StyleSheet.create({
         paddingHorizontal: 22,
         gap: 16,
     },
-
     card: {
         backgroundColor: WHITE,
         borderRadius: 18,
@@ -223,7 +306,6 @@ const styles = StyleSheet.create({
         paddingHorizontal: 20,
         elevation: 3,
     },
-
     cardIconCircle: {
         width: 72,
         height: 72,
@@ -235,59 +317,52 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         marginBottom: 14,
     },
-
-    cardIconText: {
-        fontSize: 32,
-        color: BLUE,
-    },
-
+    cardIconText: { fontSize: 32, color: BLUE },
     cardTitle: {
         fontSize: 17,
         fontWeight: '700',
         color: DARK_TEXT,
         marginBottom: 6,
     },
-
     cardDesc: {
         fontSize: 12,
         color: GREY_TEXT,
         textAlign: 'center',
     },
 
-    bottomNav: {
+    // Notifications card (compact row)
+    notifCard: {
         flexDirection: 'row',
-        backgroundColor: WHITE,
-        paddingVertical: 10,
-    },
-
-    tabItem: {
-        flex: 1,
         alignItems: 'center',
+        backgroundColor: WHITE,
+        borderRadius: 18,
+        borderWidth: 1.5,
+        borderColor: BORDER,
+        paddingVertical: 16,
+        paddingHorizontal: 18,
+        elevation: 3,
     },
-
-    tabIcon: {
-        fontSize: 20,
-        opacity: 0.4,
+    notifIconCircle: {
+        width: 46,
+        height: 46,
+        borderRadius: 23,
+        backgroundColor: '#EAF4FB',
+        borderWidth: 2,
+        borderColor: BORDER,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 14,
     },
-
-    tabIconActive: {
-        opacity: 1,
+    notifIconText: { fontSize: 20 },
+    notifCopy: { flex: 1 },
+    notifTitle: { fontSize: 16, fontWeight: '700', color: DARK_TEXT },
+    notifDesc: { fontSize: 12, color: GREY_TEXT, marginTop: 3 },
+    unreadPill: {
+        backgroundColor: '#FEE2E2',
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 12,
     },
-
-    tabLabel: {
-        fontSize: 10,
-        color: GREY_TEXT,
-    },
-
-    tabLabelActive: {
-        color: BLUE,
-    },
-
-    tabIndicator: {
-        marginTop: 4,
-        width: 20,
-        height: 3,
-        backgroundColor: PINK,
-        borderRadius: 2,
-    },
+    unreadPillText: { color: RED, fontSize: 11, fontWeight: 'bold' },
+    chevron: { fontSize: 26, color: GREY_TEXT },
 });

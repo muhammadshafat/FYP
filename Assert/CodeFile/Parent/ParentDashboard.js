@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
 
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -10,46 +10,9 @@ import {
     ActivityIndicator,
     Alert,
 } from 'react-native';
-
 import { SafeAreaView } from 'react-native-safe-area-context';
-
 import { Dropdown } from 'react-native-element-dropdown';
-
-import { getParentChildren } from '../../services/api';
-
-
-// ======================================================
-// BOTTOM TABS
-// ======================================================
-
-const TAB_ITEMS = [
-    {
-        key: 'home',
-        label: 'HOME',
-        icon: '⌂',
-    },
-    {
-        key: 'diary',
-        label: 'DIARY',
-        icon: '📓',
-    },
-    {
-        key: 'tutor',
-        label: 'TUTOR',
-        icon: '🎓',
-    },
-    {
-        key: 'complaints',
-        label: 'COMPLAINTS',
-        icon: '⚠',
-    },
-    {
-        key: 'profile',
-        label: 'PROFILE',
-        icon: '👤',
-    },
-];
-
+import { getParentChildren, getRecipientNotifications } from '../../services/api';
 
 // ======================================================
 // MAIN SCREEN
@@ -57,285 +20,124 @@ const TAB_ITEMS = [
 
 const ParentDashboard = ({ navigation, route }) => {
 
-    // ==================================================
-    // ACTIVE TAB
-    // ==================================================
-
-    const [activeTab, setActiveTab] = useState('home');
-
-
-    // ==================================================
     // PARENT DATA
-    // ==================================================
-
     const parent = route?.params?.parent;
-
     const pid = parent?.pid;
+    const pname = parent?.pname || parent?.name || parent?.parentName || 'User';
 
-    const pname =
-        parent?.pname ||
-        parent?.name ||
-        parent?.parentName ||
-        'User';
-
-
-    // ==================================================
     // CHILDREN
-    // ==================================================
-
     const [children, setChildren] = useState([]);
+    const [selectedChild, setSelectedChild] = useState(null);
+    const [loadingChildren, setLoadingChildren] = useState(true);
 
-    const [selectedChild, setSelectedChild] =
-        useState(null);
+    // NOTIFICATIONS (unread badge)
+    const [unreadCount, setUnreadCount] = useState(0);
 
-    const [loadingChildren, setLoadingChildren] =
-        useState(true);
-
-
-    // ==================================================
     // ANIMATION
-    // ==================================================
+    const headerAnim = useRef(new Animated.Value(0)).current;
+    const cardAnim = useRef(new Animated.Value(0)).current;
 
-    const headerAnim =
-        useRef(new Animated.Value(0)).current;
-
-    const cardAnim =
-        useRef(new Animated.Value(0)).current;
-
-
-    // ==================================================
     // INITIAL LOAD
-    // ==================================================
-
     useEffect(() => {
-
         loadChildren();
 
         Animated.stagger(120, [
-
-            Animated.spring(
-                headerAnim,
-                {
-                    toValue: 1,
-                    useNativeDriver: true,
-                }
-            ),
-
-            Animated.spring(
-                cardAnim,
-                {
-                    toValue: 1,
-                    useNativeDriver: true,
-                }
-            ),
-
+            Animated.spring(headerAnim, { toValue: 1, useNativeDriver: true }),
+            Animated.spring(cardAnim, { toValue: 1, useNativeDriver: true }),
         ]).start();
-
     }, []);
 
+    // Refresh unread count on first load and whenever we come back to this screen
+    const loadUnreadCount = useCallback(async () => {
+        if (pid === undefined || pid === null || String(pid).trim() === '') return;
+        try {
+            const res = await getRecipientNotifications('parent', String(pid).trim());
+            const body = res?.data;
+            const list = Array.isArray(body)
+                ? body
+                : Array.isArray(body?.data)
+                    ? body.data
+                    : [];
+            const unread = list.filter((n) => {
+                const readValue = n?.isRead ?? n?.IsRead ?? false;
+                return !(
+                    readValue === true ||
+                    readValue === 1 ||
+                    String(readValue).trim().toLowerCase() === 'true' ||
+                    String(readValue).trim() === '1'
+                );
+            }).length;
+            setUnreadCount(unread);
+        } catch (err) {
+            console.log('Unread count error:', err?.response?.data || err?.message);
+        }
+    }, [pid]);
 
-    // ==================================================
+    useEffect(() => {
+        loadUnreadCount();
+        const unsubscribe = navigation.addListener('focus', loadUnreadCount);
+        return unsubscribe;
+    }, [navigation, loadUnreadCount]);
+
     // GET CHILDREN
-    // ==================================================
-
     const loadChildren = async () => {
-
         if (!pid) {
-
-            console.log(
-                'Parent ID not found'
-            );
-
+            console.log('Parent ID not found');
             setLoadingChildren(false);
-
             return;
         }
 
-
         try {
-
             setLoadingChildren(true);
+            const res = await getParentChildren(pid);
+            const data = res?.data || [];
 
-
-            const res =
-                await getParentChildren(pid);
-
-
-            const data =
-                res?.data || [];
-
-
-            console.log(
-                'Parent Children:',
-                data
-            );
-
-
-            const formatted =
-                data.map(item => ({
-
-                    // Dropdown text
-                    label:
-                        `${item.sname} (${item.cname})`,
-
-                    // Dropdown value
-                    value:
-                        item.sid,
-
-                    // Complete child object
-                    data:
-                        item,
-
-                }));
-
+            const formatted = data.map((item) => ({
+                label: `${item.sname} (${item.cname})`,
+                value: item.sid,
+                data: item,
+            }));
 
             setChildren(formatted);
-
-
         } catch (err) {
-
-            console.log(
-                'Get Children Error:',
-                err?.response?.data ||
-                err?.message
-            );
-
-
-            Alert.alert(
-                'Error',
-                'Unable to load children.'
-            );
-
-
+            console.log('Get Children Error:', err?.response?.data || err?.message);
+            Alert.alert('Error', 'Unable to load children.');
         } finally {
-
             setLoadingChildren(false);
-
         }
     };
 
-
-    // ==================================================
-    // SELECT CHILD
-    // ==================================================
-
-    const handleChildChange = (item) => {
-
-        console.log(
-            'Selected Child:',
-            item
-        );
-
-
-        console.log(
-            'Selected Child Data:',
-            item?.data
-        );
-
-
-        setSelectedChild(item);
-    };
-
-
-    // ==================================================
-    // CHECK CHILD
-    // ==================================================
+    const handleChildChange = (item) => setSelectedChild(item);
 
     const checkChild = () => {
-
         if (!selectedChild) {
-
-            Alert.alert(
-                'Select Child',
-                'Please select a child first.'
-            );
-
+            Alert.alert('Select Child', 'Please select a child first.');
             return false;
         }
-
         return true;
     };
 
-
-    // ==================================================
-    // OPEN DIARY
-    // ==================================================
-
+    // NAVIGATION HELPERS
     const openDiary = () => {
-
-        if (!checkChild()) {
-            return;
-        }
-
-
-        console.log(
-            'Opening diary:',
-            selectedChild.data
-        );
-
-
-        navigation.navigate(
-            'studentdiary',
-            {
-                child:
-                    selectedChild.data,
-            }
-        );
+        if (!checkChild()) return;
+        navigation.navigate('studentdiary', { child: selectedChild.data, parent });
     };
-
-
-    // ==================================================
-    // OPEN COMPLAINT STATUS
-    // ==================================================
 
     const openComplaintStatus = () => {
-
-        if (!checkChild()) {
-            return;
-        }
-
-
-        console.log(
-            'Opening complaints:',
-            selectedChild.data
-        );
-
-
-        navigation.navigate(
-            'Viewcomplaint'
-        );
+        if (!checkChild()) return;
+        navigation.navigate('Viewcomplaint', {
+            parent,
+            child: selectedChild.data,
+        });
     };
-
-
-    // ==================================================
-    // NEW COMPLAINT
-    // ==================================================
 
     const openNewComplaint = () => {
-
-        if (!checkChild()) {
-            return;
-        }
-
-
-        console.log(
-            'New complaint for:',
-            selectedChild.data
-        );
-
-
-        navigation.navigate(
-            'entercomplaint',
-            {
-                child:
-                    selectedChild.data,
-            }
-        );
+        if (!checkChild()) return;
+        navigation.navigate('entercomplaint', {
+            parent,
+            child: selectedChild.data,
+        });
     };
-
-    // ==================================================
-    // SELECT TUTOR
-    // ==================================================
 
     const openSelectTutor = () => {
         navigation.navigate('SelectTutor', {
@@ -344,803 +146,278 @@ const ParentDashboard = ({ navigation, route }) => {
         });
     };
 
-
-    // ==================================================
-    // BOTTOM TAB
-    // ==================================================
-
-    const handleBottomTab = (tab) => {
-
-        setActiveTab(tab.key);
-
-
-        // HOME
-        if (tab.key === 'home') {
-            return;
-        }
-
-
-        // DIARY
-        if (tab.key === 'diary') {
-
-            openDiary();
-
-            return;
-        }
-
-
-        // TUTOR
-        if (tab.key === 'tutor') {
-
-            openSelectTutor();
-
-            return;
-        }
-
-
-        // COMPLAINTS
-        if (tab.key === 'complaints') {
-
-            openComplaintStatus();
-
-            return;
-        }
-
-
-        // PROFILE
-        if (tab.key === 'profile') {
-
-            navigation.navigate(
-                'Profile',
-                {
-                    parent:
-                        parent,
-                }
-            );
-
-            return;
-        }
-    };
-
-
-    // ==================================================
-    // LOGOUT
-    // ==================================================
-
-    const handleLogout = () => {
-
-        navigation.reset({
-
-            index: 0,
-
-            routes: [
-                {
-                    name: 'Login',
-                },
-            ],
-
+    // Sends the parent object AND the parent id to the notification screen
+    const openNotifications = () => {
+        navigation.navigate('notificationinbox', {
+            role: 'parent',
+            parent,
+            parentId: pid,
+            recipientId: pid,
         });
     };
 
+    // LOGOUT
+    const handleLogout = () => {
+        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+    };
+
+    const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
 
     // ==================================================
     // UI
     // ==================================================
 
     return (
+        <SafeAreaView style={styles.container}>
+            <StatusBar barStyle="dark-content" backgroundColor="#F2F4F8" />
 
-        <SafeAreaView
-            style={styles.container}
-        >
-
-            <StatusBar
-                barStyle="dark-content"
-                backgroundColor="#F2F4F8"
-            />
-
-
-            {/* ==========================================
-                HEADER
-            ========================================== */}
-
-            <Animated.View
-                style={[
-                    styles.header,
-                    {
-                        opacity:
-                            headerAnim,
-                    },
-                ]}
-            >
-
-                {/* HEADER LEFT */}
-
-                <View
-                    style={
-                        styles.headerLeft
-                    }
-                >
-
-                    <View
-                        style={
-                            styles.avatar
-                        }
-                    >
-
-                        <Text
-                            style={{
-                                fontSize: 20,
-                            }}
-                        >
-                            👤
-                        </Text>
-
+            {/* HEADER */}
+            <Animated.View style={[styles.header, { opacity: headerAnim }]}>
+                <View style={styles.headerLeft}>
+                    <View style={styles.avatar}>
+                        <Text style={{ fontSize: 20 }}>👤</Text>
                     </View>
-
-
                     <View>
-
-                        <Text
-                            style={
-                                styles.headerLabel
-                            }
-                        >
-                            DASHBOARD
-                        </Text>
-
-
-                        <Text
-                            style={
-                                styles.headerName
-                            }
-                        >
-                            Welcome, {pname}
-                        </Text>
-
+                        <Text style={styles.headerLabel}>DASHBOARD</Text>
+                        <Text style={styles.headerName}>Welcome, {pname}</Text>
                     </View>
-
                 </View>
 
-
-                {/* LOGOUT */}
-
-                <TouchableOpacity
-                    style={
-                        styles.logoutButton
-                    }
-                    onPress={
-                        handleLogout
-                    }
-                    activeOpacity={0.7}
-                >
-
-                    <Text
-                        style={
-                            styles.logoutText
-                        }
+                <View style={styles.headerRight}>
+                    {/* NOTIFICATION BELL */}
+                    <TouchableOpacity
+                        accessibilityLabel="Open notifications"
+                        style={styles.bellButton}
+                        onPress={openNotifications}
+                        activeOpacity={0.7}
                     >
-                        Logout
-                    </Text>
+                        <Text style={styles.bellIcon}>🔔</Text>
+                        {unreadCount > 0 ? (
+                            <View style={styles.badge}>
+                                <Text style={styles.badgeText}>{badgeText}</Text>
+                            </View>
+                        ) : null}
+                    </TouchableOpacity>
 
-                </TouchableOpacity>
-
+                    {/* LOGOUT */}
+                    <TouchableOpacity
+                        style={styles.logoutButton}
+                        onPress={handleLogout}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={styles.logoutText}>Logout</Text>
+                    </TouchableOpacity>
+                </View>
             </Animated.View>
 
-
-            {/* ==========================================
-                CHILD DROPDOWN
-            ========================================== */}
-
-            <View
-                style={
-                    styles.dropdownCard
-                }
-            >
-
-                <Text
-                    style={
-                        styles.dropdownLabel
-                    }
-                >
-                    Select Child
-                </Text>
-
+            {/* CHILD DROPDOWN */}
+            <View style={styles.dropdownCard}>
+                <Text style={styles.dropdownLabel}>Select Child</Text>
 
                 {loadingChildren ? (
-
-                    <ActivityIndicator
-                        size="small"
-                        color="#2979FF"
-                    />
-
+                    <ActivityIndicator size="small" color="#2979FF" />
                 ) : (
-
                     <Dropdown
-
-                        style={
-                            styles.dropdown
-                        }
-
-                        data={
-                            children
-                        }
-
+                        style={styles.dropdown}
+                        data={children}
                         labelField="label"
-
                         valueField="value"
-
                         placeholder="Choose your child"
-
-                        value={
-                            selectedChild?.value ||
-                            null
-                        }
-
-                        onChange={
-                            handleChildChange
-                        }
-
+                        value={selectedChild?.value || null}
+                        onChange={handleChildChange}
                     />
-
                 )}
-
             </View>
 
-
-            {/* ==========================================
-                CONTENT
-            ========================================== */}
-
-            <Animated.View
-                style={[
-                    styles.content,
-                    {
-                        opacity:
-                            cardAnim,
-                    },
-                ]}
-            >
-
-                {/* ======================================
-                    DIARY CARD
-                ====================================== */}
-
-                <View
-                    style={
-                        styles.card
-                    }
-                >
-
-                    <Text
-                        style={
-                            styles.cardTitle
-                        }
-                    >
-                        📖 View Diary
-                    </Text>
-
-
-                    <TouchableOpacity
-                        style={
-                            styles.primaryBtn
-                        }
-                        onPress={
-                            openDiary
-                        }
-                        activeOpacity={0.7}
-                    >
-
-                        <Text
-                            style={
-                                styles.btnText
-                            }
-                        >
-                            Open Digital Diary
-                        </Text>
-
+            {/* CONTENT */}
+            <Animated.View style={[styles.content, { opacity: cardAnim }]}>
+                {/* DIARY CARD */}
+                <View style={styles.card}>
+                    <Text style={styles.cardTitle}>📖 View Diary</Text>
+                    <TouchableOpacity style={styles.primaryBtn} onPress={openDiary} activeOpacity={0.7}>
+                        <Text style={styles.btnText}>Open Digital Diary</Text>
                     </TouchableOpacity>
-
                 </View>
 
-
-                {/* ======================================
-                    COMPLAINT CARD
-                ====================================== */}
-
-                <View
-                    style={
-                        styles.card
-                    }
-                >
-
-                    <Text
-                        style={
-                            styles.cardTitle
-                        }
-                    >
-                        ⚠ Complaints
-                    </Text>
-
-
-                    <View
-                        style={
-                            styles.complaintButtons
-                        }
-                    >
-
-                        {/* VIEW STATUS */}
-
-                        <TouchableOpacity
-                            style={
-                                styles.outlineBtn
-                            }
-                            onPress={
-                                openComplaintStatus
-                            }
-                            activeOpacity={0.7}
-                        >
-
-                            <Text
-                                style={
-                                    styles.outlineText
-                                }
-                            >
-                                View Status
-                            </Text>
-
+                {/* COMPLAINT CARD */}
+                <View style={styles.card}>
+                    <Text style={styles.cardTitle}>⚠ Complaints</Text>
+                    <View style={styles.complaintButtons}>
+                        <TouchableOpacity style={styles.outlineBtn} onPress={openComplaintStatus} activeOpacity={0.7}>
+                            <Text style={styles.outlineText}>View Status</Text>
                         </TouchableOpacity>
-
-
-                        {/* NEW REPORT */}
-
-                        <TouchableOpacity
-                            style={
-                                styles.primaryBtnSmall
-                            }
-                            onPress={
-                                openNewComplaint
-                            }
-                            activeOpacity={0.7}
-                        >
-
-                            <Text
-                                style={
-                                    styles.btnText
-                                }
-                            >
-                                New Report
-                            </Text>
-
+                        <TouchableOpacity style={styles.primaryBtnSmall} onPress={openNewComplaint} activeOpacity={0.7}>
+                            <Text style={styles.btnText}>New Report</Text>
                         </TouchableOpacity>
-
                     </View>
-
                 </View>
 
-
-                {/* ======================================
-                    TUTOR CARD
-                ====================================== */}
-
-                <View
-                    style={
-                        styles.card
-                    }
-                >
-
-                    <Text
-                        style={
-                            styles.cardTitle
-                        }
-                    >
-                        🎓 Select Tutor
-                    </Text>
-
-
-                    <TouchableOpacity
-                        style={
-                            styles.primaryBtn
-                        }
-                        onPress={
-                            openSelectTutor
-                        }
-                        activeOpacity={0.7}
-                    >
-
-                        <Text
-                            style={
-                                styles.btnText
-                            }
-                        >
-                            Select Tutor
-                        </Text>
-
+                {/* TUTOR CARD */}
+                <View style={styles.card}>
+                    <Text style={styles.cardTitle}>🎓 Select Tutor</Text>
+                    <TouchableOpacity style={styles.primaryBtn} onPress={openSelectTutor} activeOpacity={0.7}>
+                        <Text style={styles.btnText}>Select Tutor</Text>
                     </TouchableOpacity>
-
-
                     <TouchableOpacity
-                        style={[
-                            styles.outlineBtn,
-                            {
-                                marginTop: 10,
-                                width: '100%',
-                                alignItems: 'center',
-                            },
-                        ]}
-                        onPress={() => {
+                        style={[styles.outlineBtn, { marginTop: 10, width: '100%', alignItems: 'center' }]}
+                        onPress={() =>
                             navigation.navigate('SelectTutor', {
                                 parent: parent,
                                 child: selectedChild?.data,
                                 initialTab: 'sent',
-                            });
-                        }}
+                            })
+                        }
                         activeOpacity={0.7}
                     >
-
-                        <Text
-                            style={
-                                styles.outlineText
-                            }
-                        >
-                            View Sent Requests
-                        </Text>
-
+                        <Text style={styles.outlineText}>View Sent Requests</Text>
                     </TouchableOpacity>
-
                 </View>
 
+                {/* NOTIFICATIONS CARD */}
+                <View style={styles.card}>
+                    <View style={styles.cardTitleRow}>
+                        <Text style={styles.cardTitle}>🔔 Notifications</Text>
+                        {unreadCount > 0 ? (
+                            <View style={styles.unreadPill}>
+                                <Text style={styles.unreadPillText}>{badgeText} new</Text>
+                            </View>
+                        ) : null}
+                    </View>
+                    <TouchableOpacity style={styles.primaryBtn} onPress={openNotifications} activeOpacity={0.7}>
+                        <Text style={styles.btnText}>View Notifications</Text>
+                    </TouchableOpacity>
+                </View>
             </Animated.View>
-
-
-            {/* ==========================================
-                BOTTOM NAVIGATION
-            ========================================== */}
-
-            <View
-                style={
-                    styles.bottomNav
-                }
-            >
-
-                {TAB_ITEMS.map(tab => {
-
-                    const isActive =
-                        activeTab ===
-                        tab.key;
-
-
-                    return (
-
-                        <TouchableOpacity
-                            key={
-                                tab.key
-                            }
-                            style={
-                                styles.tabItem
-                            }
-                            onPress={() =>
-                                handleBottomTab(
-                                    tab
-                                )
-                            }
-                            activeOpacity={0.7}
-                        >
-
-                            <Text
-                                style={[
-                                    styles.tabIcon,
-
-                                    isActive &&
-                                        styles.active,
-                                ]}
-                            >
-                                {tab.icon}
-                            </Text>
-
-
-                            <Text
-                                style={[
-                                    styles.tabText,
-
-                                    isActive &&
-                                        styles.active,
-                                ]}
-                            >
-                                {tab.label}
-                            </Text>
-
-                        </TouchableOpacity>
-
-                    );
-
-                })}
-
-            </View>
-
         </SafeAreaView>
     );
 };
 
-
 export default ParentDashboard;
-
 
 // ======================================================
 // STYLES
 // ======================================================
 
 const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: '#F2F4F8' },
 
-    container: {
-        flex: 1,
-        backgroundColor: '#F2F4F8',
-    },
-
-
-    // ==============================================
     // HEADER
-    // ==============================================
-
     header: {
         paddingHorizontal: 20,
         paddingVertical: 16,
-
         flexDirection: 'row',
-
         alignItems: 'center',
-
-        justifyContent:
-            'space-between',
+        justifyContent: 'space-between',
     },
-
-    headerLeft: {
-        flexDirection: 'row',
-
-        alignItems: 'center',
-    },
-
+    headerLeft: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
+    headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     avatar: {
         width: 45,
         height: 45,
-
         borderRadius: 25,
-
         backgroundColor: '#FDE68A',
-
         justifyContent: 'center',
         alignItems: 'center',
-
         marginRight: 10,
     },
+    headerLabel: { fontSize: 10, color: '#2979FF', fontWeight: 'bold' },
+    headerName: { fontSize: 18, fontWeight: 'bold', color: '#111827' },
 
-    headerLabel: {
-        fontSize: 10,
-
-        color: '#2979FF',
-
-        fontWeight: 'bold',
+    // BELL
+    bellButton: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#E8F0FE',
+        justifyContent: 'center',
+        alignItems: 'center',
     },
-
-    headerName: {
-        fontSize: 18,
-
-        fontWeight: 'bold',
-
-        color: '#111827',
+    bellIcon: { fontSize: 18 },
+    badge: {
+        position: 'absolute',
+        top: -4,
+        right: -4,
+        minWidth: 18,
+        height: 18,
+        borderRadius: 9,
+        paddingHorizontal: 4,
+        backgroundColor: '#DC2626',
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderWidth: 1.5,
+        borderColor: '#F2F4F8',
     },
+    badgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
 
-
-    // ==============================================
     // LOGOUT
-    // ==============================================
-
     logoutButton: {
         width: 80,
         height: 40,
-
         borderRadius: 20,
-
         backgroundColor: '#FEE2E2',
-
         justifyContent: 'center',
         alignItems: 'center',
-
         elevation: 3,
     },
+    logoutText: { color: '#DC2626', fontSize: 14, fontWeight: 'bold' },
 
-    logoutText: {
-        color: '#DC2626',
-
-        fontSize: 14,
-
-        fontWeight: 'bold',
-    },
-
-
-    // ==============================================
     // DROPDOWN
-    // ==============================================
-
     dropdownCard: {
         backgroundColor: '#fff',
-
         marginHorizontal: 16,
-
         padding: 14,
-
         borderRadius: 14,
-
         elevation: 3,
     },
-
-    dropdownLabel: {
-        fontSize: 12,
-
-        color: '#6B7280',
-
-        marginBottom: 6,
-
-        fontWeight: '600',
-    },
-
+    dropdownLabel: { fontSize: 12, color: '#6B7280', marginBottom: 6, fontWeight: '600' },
     dropdown: {
         height: 45,
-
         borderWidth: 1,
-
         borderColor: '#E5E7EB',
-
         borderRadius: 10,
-
         paddingHorizontal: 10,
     },
 
-
-    // ==============================================
     // CONTENT
-    // ==============================================
-
-    content: {
-        flex: 1,
-
-        padding: 16,
-
-        gap: 15,
+    content: { flex: 1, padding: 16, gap: 15 },
+    card: { backgroundColor: '#fff', padding: 20, borderRadius: 16, elevation: 3 },
+    cardTitle: { fontSize: 16, fontWeight: 'bold', color: '#111827' },
+    cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    unreadPill: {
+        backgroundColor: '#FEE2E2',
+        paddingHorizontal: 10,
+        paddingVertical: 3,
+        borderRadius: 12,
     },
+    unreadPillText: { color: '#DC2626', fontSize: 11, fontWeight: 'bold' },
 
-
-    // ==============================================
-    // CARD
-    // ==============================================
-
-    card: {
-        backgroundColor: '#fff',
-
-        padding: 20,
-
-        borderRadius: 16,
-
-        elevation: 3,
-    },
-
-    cardTitle: {
-        fontSize: 16,
-
-        fontWeight: 'bold',
-
-        color: '#111827',
-    },
-
-
-    // ==============================================
     // BUTTONS
-    // ==============================================
-
     primaryBtn: {
         backgroundColor: '#2979FF',
-
         padding: 12,
-
         borderRadius: 25,
-
         alignItems: 'center',
-
         marginTop: 10,
     },
-
     primaryBtnSmall: {
         backgroundColor: '#2979FF',
-
         paddingVertical: 12,
-
         paddingHorizontal: 18,
-
         borderRadius: 25,
-
         alignItems: 'center',
-
         marginLeft: 5,
     },
-
-    btnText: {
-        color: '#fff',
-
-        fontWeight: 'bold',
-    },
-
+    btnText: { color: '#fff', fontWeight: 'bold' },
     outlineBtn: {
         borderWidth: 1,
-
         borderColor: '#ccc',
-
         paddingVertical: 12,
-
         paddingHorizontal: 18,
-
         borderRadius: 25,
-
         flex: 1,
-
         alignItems: 'center',
-
         marginRight: 5,
     },
-
-    outlineText: {
-        color: '#374151',
-
-        fontWeight: '600',
-    },
-
-    complaintButtons: {
-        flexDirection: 'row',
-
-        marginTop: 10,
-    },
-
-
-    // ==============================================
-    // BOTTOM NAV
-    // ==============================================
-
-    bottomNav: {
-        flexDirection: 'row',
-
-        backgroundColor: '#fff',
-
-        paddingVertical: 10,
-
-        borderTopWidth: 1,
-
-        borderTopColor: '#E5E7EB',
-    },
-
-    tabItem: {
-        flex: 1,
-
-        alignItems: 'center',
-
-        justifyContent: 'center',
-
-        gap: 3,
-    },
-
-    tabIcon: {
-        fontSize: 18,
-
-        color: '#888',
-    },
-
-    tabText: {
-        fontSize: 10,
-
-        color: '#888',
-    },
-
-    active: {
-        color: '#2979FF',
-
-        fontWeight: 'bold',
-    },
-
+    outlineText: { color: '#374151', fontWeight: '600' },
+    complaintButtons: { flexDirection: 'row', marginTop: 10 },
 });

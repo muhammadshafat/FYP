@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,12 +15,24 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   getStudentDiarybyTutor,
-  getTutorRequests,
+  getParentRequests,
   updateTutorRequestStatus,
   getTutorStudents,
+  getTutorFlexibleHours,
+  saveTutorFlexibleHours,
 } from '../../services/api';
+import {
+  CUSTOM_TIME_OPTIONS,
+  PRESET_FLEXIBLE_SLOTS,
+  formatSlotLabel,
+  formatTimeLabel,
+  normalizeFlexibleHoursList,
+  toMinutes,
+} from '../../services/flexibleHours';
+import NoteRemarksModal from '../NoteRemarksModal';
 
 /* Normalizes backend status variants (approved/declined/...) to pending | accepted | rejected. */
 const normalizeStatus = (value) => {
@@ -52,7 +64,7 @@ export default function TutorDashboard({ navigation, route }) {
   const tutorId = Number(tutor?.id ?? tutor?.Id ?? tutor?.tuid ?? tutor?.Tuid ?? 0) || 0;
 
   // ── Mode Switch: 'requests' | 'students' ─────────────
-  const [activeTab, setActiveTab] = useState('requests');
+  const [activeTab, setActiveTab] = useState('students');
 
   // ── Requests State ──────────────────────────────────
   const [requests, setRequests] = useState([]);
@@ -71,15 +83,25 @@ export default function TutorDashboard({ navigation, route }) {
   const [diaryCategory, setDiaryCategory] = useState('Homework'); // Homework | Note
   const [diaryEntries, setDiaryEntries] = useState([]);
   const [loadingDiary, setLoadingDiary] = useState(false);
+  const [selectedNoteForRemarks, setSelectedNoteForRemarks] = useState(null);
+
+  // ── Flexible Hours State ─────────────────────────────
+  const [flexibleHours, setFlexibleHours] = useState([]);
+  const [hoursModalVisible, setHoursModalVisible] = useState(false);
+  const [draftSlots, setDraftSlots] = useState([]);
+  const [savingHours, setSavingHours] = useState(false);
+  const [customStartTime, setCustomStartTime] = useState('15:00:00');
+  const [customEndTime, setCustomEndTime] = useState('16:00:00');
+  const [timePickerTarget, setTimePickerTarget] = useState(null); // 'start' | 'end' | null
 
   // ── Load requests and assigned students ──────────────
   const loadData = useCallback(async () => {
     setLoadingStudents(true);
     try {
-      const [reqRes, enrolledRes] = await Promise.all([
+      const [reqRes, enrolledRes, hoursRes] = await Promise.all([
         tutorId > 0
-          ? getTutorRequests(tutorId).catch((err) => {
-              console.log('Error fetching tutor requests:', err.message);
+          ? getParentRequests(tutorId).catch((err) => {
+              console.log('Error fetching parent requests:', err.message);
               return { data: [] };
             })
           : Promise.resolve({ data: [] }),
@@ -89,23 +111,33 @@ export default function TutorDashboard({ navigation, route }) {
               return { data: [] };
             })
           : Promise.resolve({ data: [] }),
+        tutorId > 0
+          ? getTutorFlexibleHours(tutorId).catch((err) => {
+              console.log('Error fetching flexible hours:', err.message);
+              return { data: [] };
+            })
+          : Promise.resolve({ data: [] }),
       ]);
+      setFlexibleHours(normalizeFlexibleHoursList(hoursRes?.data));
       const serverReqs = toRows(reqRes.data);
       const mappedRequests = serverReqs.map((r) => {
-        const sid = r.sid ?? r.Sid;
+        const sid = r.sid ?? r.Sid ?? r.stid ?? r.Stid;
         const cid = r.cid ?? r.Cid;
         const createdAt = r.createdAt ?? r.CreatedAt;
         const createdDate = createdAt ? new Date(createdAt) : null;
+        const startTime = r.startTime ?? r.StartTime;
+        const endTime = r.endTime ?? r.EndTime;
+        const slotLabel = startTime && endTime ? formatSlotLabel(startTime, endTime) : '';
         return {
           id: String(r.id ?? r.Id),
           studentId: sid,
-          studentName: r.studentName ?? r.StudentName ?? `Student #${sid}`,
-          className: r.className ?? r.ClassName ?? `Class ${cid}`,
+          studentName: r.studentName ?? r.StudentName ?? r.stname ?? r.Stname ?? `Student #${sid}`,
+          className: r.className ?? r.ClassName ?? r.classname ?? r.Classname ?? (cid ? `Class ${cid}` : 'Class'),
           parentName: r.parentName ?? r.ParentName ?? 'Parent',
           parentPhone: r.parentPhone ?? r.ParentPhone ?? '',
-          subject: r.subjectName ?? r.SubjectName ?? 'Course Tuition',
+          subject: r.subjectName ?? r.SubjectName ?? r.subname ?? r.Subname ?? 'Course Tuition',
           message: r.message ?? r.Message ?? '',
-          schedule: r.schedule ?? r.Schedule ?? '',
+          schedule: r.schedule ?? r.Schedule ?? slotLabel,
           fee: r.fee ?? r.Fee ?? '',
           status: normalizeStatus(r.status ?? r.Status),
           date:
@@ -122,24 +154,25 @@ export default function TutorDashboard({ navigation, route }) {
       console.log('Tutor requests:', serverReqs.length, serverReqs[0]);
       console.log('Tutor students:', enrolled.length, enrolled[0]);
 
-      // Show only this tutor's assigned students, plus students from accepted requests.
       const byId = new Map();
-      // getTutorStudents currently hits the diary endpoint, so rows are diary entries
-      // (StudentName, ClassName, ClassSection) and may have no Sid. Build one card per student.
       enrolled.forEach((s) => {
-        const name = s.StudentName ?? s.studentName ?? s.sname ?? s.Sname;
+        const sid = Number(s.sid ?? s.Sid ?? s.stid ?? s.Stid ?? 0);
+        const name = s.sname ?? s.Sname ?? s.studentName ?? s.StudentName;
         if (!name) return;
-        const sid = s.sid ?? s.Sid ?? name; // falls back to the name when there is no id
-        const key = String(sid);
+        const key = sid > 0 ? String(sid) : String(name);
         if (!byId.has(key)) {
           byId.set(key, {
-            sid,
+            sid: sid > 0 ? sid : name,
             sname: name,
             cid: s.cid ?? s.Cid,
             className:
-              [s.ClassName ?? s.cname ?? s.Cname, s.ClassSection ?? s.section ?? s.Section]
+              [s.cname ?? s.Cname ?? s.ClassName, s.section ?? s.Section ?? s.ClassSection]
                 .filter(Boolean)
                 .join(' - ') || 'Class',
+            subjectName: s.subjectName ?? s.SubjectName ?? '',
+            parentName: s.parentName ?? s.ParentName ?? '',
+            parentPhone: s.parentPhone ?? s.ParentPhone ?? '',
+            acceptedRequests: Number(s.acceptedRequests ?? s.AcceptedRequests ?? 1) || 1,
           });
         }
       });
@@ -149,10 +182,14 @@ export default function TutorDashboard({ navigation, route }) {
           const key = String(r.studentId);
           if (!byId.has(key)) {
             byId.set(key, {
-              sid: r.studentId,
+              sid: Number(r.studentId) || r.studentId,
               sname: r.studentName,
               cid: r.cid,
               className: r.className,
+              subjectName: r.subject || '',
+              parentName: r.parentName || '',
+              parentPhone: r.parentPhone || '',
+              acceptedRequests: 1,
             });
           }
         });
@@ -168,9 +205,82 @@ export default function TutorDashboard({ navigation, route }) {
     }
   }, [tutorId]);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const openFlexibleHoursModal = () => {
+    setDraftSlots(flexibleHours);
+    setTimePickerTarget(null);
+    setHoursModalVisible(true);
+  };
+
+  const toggleDraftSlot = (slot) => {
+    const exists = draftSlots.some(
+      (s) => s.startTime === slot.startTime && s.endTime === slot.endTime
+    );
+    if (exists) {
+      setDraftSlots((prev) =>
+        prev.filter((s) => !(s.startTime === slot.startTime && s.endTime === slot.endTime))
+      );
+      return;
+    }
+    setDraftSlots((prev) => normalizeFlexibleHoursList([...prev, slot]));
+  };
+
+  const addCustomSlot = () => {
+    if (toMinutes(customEndTime) <= toMinutes(customStartTime)) {
+      Alert.alert('Invalid Time Range', 'End time must be after start time.');
+      return;
+    }
+    const alreadyAdded = draftSlots.some(
+      (s) => s.startTime === customStartTime && s.endTime === customEndTime
+    );
+    if (alreadyAdded) {
+      Alert.alert('Already Added', 'This flexible time slot is already selected.');
+      return;
+    }
+    const nextSlot = {
+      startTime: customStartTime,
+      endTime: customEndTime,
+      label: formatSlotLabel(customStartTime, customEndTime),
+    };
+    setDraftSlots((prev) => normalizeFlexibleHoursList([...prev, nextSlot]));
+  };
+
+  const handleSaveFlexibleHours = async () => {
+    if (!tutorId) {
+      Alert.alert('Error', 'Tutor ID is missing. Please log in again.');
+      return;
+    }
+    setSavingHours(true);
+    try {
+      const payload = draftSlots.map((s) => ({
+        startTime: s.startTime,
+        endTime: s.endTime,
+      }));
+      const res = await saveTutorFlexibleHours(tutorId, payload);
+      const saved = normalizeFlexibleHoursList(res?.data ?? payload);
+      setFlexibleHours(saved);
+      setHoursModalVisible(false);
+      Alert.alert(
+        'Flexible Hours Saved',
+        saved.length > 0
+          ? `${saved.length} flexible hour slot${saved.length > 1 ? 's' : ''} saved. Parents can now select these hours.`
+          : 'Your flexible hours have been cleared.'
+      );
+    } catch (err) {
+      console.log('Save flexible hours error:', err?.response?.data || err.message);
+      Alert.alert(
+        'Could Not Save',
+        getErrorMessage(err, 'Failed to save flexible hours. Please try again.')
+      );
+    } finally {
+      setSavingHours(false);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -180,10 +290,15 @@ export default function TutorDashboard({ navigation, route }) {
   // ── Requests Counts ─────────────────────────────────
   const requestCounts = useMemo(() => {
     const pending = requests.filter((r) => r.status === 'pending').length;
-    const accepted = requests.filter((r) => r.status === 'accepted').length;
+    const acceptedInRequests = requests.filter((r) => r.status === 'accepted').length;
+    const acceptedFromStudents = students.reduce(
+      (sum, s) => sum + (Number(s.acceptedRequests) || 1),
+      0
+    );
+    const accepted = Math.max(acceptedInRequests, acceptedFromStudents);
     const rejected = requests.filter((r) => r.status === 'rejected').length;
     return { all: requests.length, pending, accepted, rejected };
-  }, [requests]);
+  }, [requests, students]);
 
   // ── Filtered Requests ───────────────────────────────
   const filteredRequests = useMemo(() => {
@@ -320,7 +435,7 @@ export default function TutorDashboard({ navigation, route }) {
 
   // ── Open Student Diary ──────────────────────────────
   const openStudentDiaryScreen = (student) => {
-    // Navigate directly to the existing studentdiary screen in App.js
+    // Pass tutor role so StudentDiary filters out general notes and allows tutor remarks
     navigation.navigate('studentdiary', {
       child: {
         sid: student.sid || student.studentId,
@@ -328,6 +443,9 @@ export default function TutorDashboard({ navigation, route }) {
         cname: student.className || student.cname || `Class ${student.cid || 1}`,
         cid: student.cid,
       },
+      viewerRole: 'tutor',
+      tutorId,
+      tutorName,
     });
   };
 
@@ -340,8 +458,6 @@ export default function TutorDashboard({ navigation, route }) {
     fetchDiaryForStudent(student, 'Homework');
   };
 
-  // The tutor endpoint returns all of the tutor's diary entries (no student id),
-  // so filter by student name and category on the client.
   const fetchDiaryForStudent = async (student, category) => {
     if (!tutorId) {
       setDiaryEntries([]);
@@ -354,19 +470,27 @@ export default function TutorDashboard({ navigation, route }) {
 
       // lowercase and strip all whitespace so "Home Work" == "HomeWork"
       const norm = (v) => String(v ?? '').toLowerCase().replace(/\s+/g, '');
+      const targetSid = Number(student?.sid ?? student?.studentId ?? 0);
       const studentName = norm(student?.sname ?? student?.studentName);
       const wantedCategory = norm(category);
 
       const filtered = rows
         .filter((e) => {
+          const entrySid = Number(e.Sid ?? e.sid ?? e.Stid ?? e.stid ?? 0);
           const entryName = norm(e.StudentName ?? e.studentName);
           const entryCategory = norm(e.Category ?? e.category);
-          return entryName === studentName && entryCategory === wantedCategory;
+          const matchesStudent =
+            targetSid > 0 && entrySid > 0
+              ? entrySid === targetSid
+              : entryName === studentName;
+          return matchesStudent && entryCategory === wantedCategory;
         })
-        .sort(
-          (a, b) =>
-            new Date(b.DDate ?? b.ddate ?? 0) - new Date(a.DDate ?? a.ddate ?? 0)
-        );
+        .sort((a, b) => {
+          const dateDiff =
+            new Date(b.DDate ?? b.ddate ?? 0) - new Date(a.DDate ?? a.ddate ?? 0);
+          if (dateDiff !== 0) return dateDiff;
+          return Number(b.Did ?? b.did ?? 0) - Number(a.Did ?? a.did ?? 0);
+        });
 
       setDiaryEntries(filtered);
     } catch (err) {
@@ -568,6 +692,11 @@ export default function TutorDashboard({ navigation, route }) {
               </View>
               <Text style={styles.studentIdText}>Roll #{item.sid}</Text>
             </View>
+            {item.subjectName ? (
+              <Text style={styles.studentIdText} numberOfLines={1}>
+                Subject: {item.subjectName}
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -620,6 +749,42 @@ export default function TutorDashboard({ navigation, route }) {
       >
         <Text style={styles.schoolRequestButtonText}>Request to School</Text>
         <Text style={styles.schoolRequestButtonArrow}>›</Text>
+      </TouchableOpacity>
+
+      {/* ── Flexible Hours Card ── */}
+      <TouchableOpacity
+        style={styles.flexHoursCard}
+        onPress={openFlexibleHoursModal}
+        activeOpacity={0.85}
+      >
+        <View style={styles.flexHoursTopRow}>
+          <View style={styles.flexHoursTitleWrap}>
+            <Text style={styles.flexHoursTitle}>🕒 Flexible Hours</Text>
+            <Text style={styles.flexHoursSubtitle}>
+              {flexibleHours.length > 0
+                ? `${flexibleHours.length} tutoring slot${flexibleHours.length > 1 ? 's' : ''} visible to parents`
+                : 'Set your available tutoring hours for parents'}
+            </Text>
+          </View>
+          <View style={styles.flexHoursActionBadge}>
+            <Text style={styles.flexHoursActionText}>
+              {flexibleHours.length > 0 ? 'Edit Hours' : 'Set Hours'}
+            </Text>
+          </View>
+        </View>
+
+        {flexibleHours.length > 0 ? (
+          <View style={styles.flexHoursPreviewWrap}>
+            {flexibleHours.map((slot) => (
+              <View
+                key={`${slot.startTime}-${slot.endTime}`}
+                style={styles.flexHoursPreviewChip}
+              >
+                <Text style={styles.flexHoursPreviewChipText}>{slot.label}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </TouchableOpacity>
 
       {/* ── Top Stat Banner ── */}
@@ -951,6 +1116,10 @@ export default function TutorDashboard({ navigation, route }) {
                   ]
                     .filter(Boolean)
                     .join(' - ');
+                  const teacherName = item.TeacherName ?? item.teacherName ?? '';
+                  const descText = String(item.Description ?? item.description ?? '').trim();
+                  const hasVoice = Boolean(item.VoiceNote ?? item.voiceNote);
+                  const metaLine = [teacherName, classLine].filter(Boolean).join(' • ');
                   return (
                     <View key={item.Did ?? item.did ?? idx} style={styles.diaryCard}>
                       <View style={styles.diaryCardHeader}>
@@ -962,9 +1131,25 @@ export default function TutorDashboard({ navigation, route }) {
                         ) : null}
                       </View>
                       <Text style={styles.diaryDesc}>
-                        {item.Description ?? item.description ?? 'No description'}
+                        {descText || (hasVoice ? '🎤 Voice note attached' : 'No description')}
                       </Text>
-                      {classLine ? <Text style={styles.diaryTeacher}>{classLine}</Text> : null}
+                      {descText && hasVoice ? (
+                        <Text style={styles.diaryTeacher}>🎤 Includes voice note (open full diary to play)</Text>
+                      ) : null}
+                      {metaLine ? <Text style={styles.diaryTeacher}>{metaLine}</Text> : null}
+                      {diaryCategory === 'Note' ? (
+                        <TouchableOpacity
+                          style={styles.noteRemarksBtn}
+                          onPress={() => setSelectedNoteForRemarks(item)}
+                        >
+                          <Text style={styles.noteRemarksBtnText}>
+                            💬 Remarks
+                            {Number(item.RemarkCount ?? item.remarkCount ?? 0) > 0
+                              ? ` (${Number(item.RemarkCount ?? item.remarkCount)})`
+                              : ''}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   );
                 })}
@@ -985,6 +1170,216 @@ export default function TutorDashboard({ navigation, route }) {
                 Open Full Diary Screen ↗
               </Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <NoteRemarksModal
+        visible={selectedNoteForRemarks !== null}
+        note={selectedNoteForRemarks}
+        onClose={() => setSelectedNoteForRemarks(null)}
+        canAdd
+        authorRole="tutor"
+        authorId={tutorId}
+        authorName={tutorName}
+        onRemarkAdded={(did) => {
+          setDiaryEntries((prev) =>
+            prev.map((entry) =>
+              Number(entry.Did ?? entry.did) === Number(did)
+                ? {
+                    ...entry,
+                    RemarkCount: Number(entry.RemarkCount ?? entry.remarkCount ?? 0) + 1,
+                  }
+                : entry
+            )
+          );
+        }}
+      />
+
+      {/* ── SET FLEXIBLE HOURS MODAL ── */}
+      <Modal
+        visible={hoursModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setHoursModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.flexModalContainer}>
+            <View style={styles.modalHeader}>
+              <View style={styles.flexOne}>
+                <Text style={styles.modalTitle}>🕒 Set Flexible Hours</Text>
+                <Text style={styles.modalSubtitle}>
+                  Parents will see and choose from these tutoring hours
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setHoursModalVisible(false)}
+                style={styles.modalCloseBtn}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {/* Selected Slots Summary */}
+              <Text style={styles.flexSectionLabel}>
+                Selected Flexible Hours ({draftSlots.length})
+              </Text>
+              {draftSlots.length === 0 ? (
+                <Text style={styles.flexEmptyNote}>
+                  No hours selected yet. Tap quick slots below or add a custom time range.
+                </Text>
+              ) : (
+                <View style={styles.flexChipGrid}>
+                  {draftSlots.map((slot) => (
+                    <TouchableOpacity
+                      key={`${slot.startTime}-${slot.endTime}`}
+                      style={styles.selectedHourChip}
+                      onPress={() => toggleDraftSlot(slot)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.selectedHourChipText}>{slot.label}</Text>
+                      <Text style={styles.selectedHourRemove}>✕</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+
+              {/* Quick 1-Hour Slots */}
+              <Text style={styles.flexSectionLabel}>Quick 1-Hour Slots</Text>
+              <View style={styles.flexChipGrid}>
+                {PRESET_FLEXIBLE_SLOTS.map((slot) => {
+                  const isSelected = draftSlots.some(
+                    (s) => s.startTime === slot.startTime && s.endTime === slot.endTime
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={slot.label}
+                      style={[
+                        styles.presetSlotChip,
+                        isSelected && styles.presetSlotChipActive,
+                      ]}
+                      onPress={() => toggleDraftSlot(slot)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.presetSlotText,
+                          isSelected && styles.presetSlotTextActive,
+                        ]}
+                      >
+                        {slot.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Custom Flexible Range */}
+              <Text style={styles.flexSectionLabel}>Add Custom Time Range</Text>
+              <View style={styles.customRangeRow}>
+                <TouchableOpacity
+                  style={styles.timeBoxBtn}
+                  onPress={() => setTimePickerTarget('start')}
+                >
+                  <Text style={styles.timeBoxLabel}>From</Text>
+                  <Text style={styles.timeBoxValue}>
+                    {formatTimeLabel(customStartTime)}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.timeBoxBtn}
+                  onPress={() => setTimePickerTarget('end')}
+                >
+                  <Text style={styles.timeBoxLabel}>To</Text>
+                  <Text style={styles.timeBoxValue}>
+                    {formatTimeLabel(customEndTime)}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.addCustomBtn}
+                  onPress={addCustomSlot}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.addCustomBtnText}>+ Add</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[styles.saveHoursBtn, savingHours && styles.btnDisabled]}
+              onPress={handleSaveFlexibleHours}
+              disabled={savingHours}
+              activeOpacity={0.85}
+            >
+              {savingHours ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveHoursBtnText}>Save Flexible Hours</Text>
+              )}
+            </TouchableOpacity>
+
+            {/* Time Selection Sub-Modal */}
+            <Modal
+              visible={timePickerTarget !== null}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setTimePickerTarget(null)}
+            >
+              <TouchableOpacity
+                style={styles.timePickerOverlay}
+                activeOpacity={1}
+                onPress={() => setTimePickerTarget(null)}
+              >
+                <View
+                  style={styles.timePickerCard}
+                  onStartShouldSetResponder={() => true}
+                >
+                  <Text style={styles.timePickerTitle}>
+                    {timePickerTarget === 'start'
+                      ? 'Select Start Time'
+                      : 'Select End Time'}
+                  </Text>
+                  <FlatList
+                    data={CUSTOM_TIME_OPTIONS}
+                    keyExtractor={(item) => item.timeSpan}
+                    renderItem={({ item }) => {
+                      const active =
+                        timePickerTarget === 'start'
+                          ? customStartTime === item.timeSpan
+                          : customEndTime === item.timeSpan;
+                      return (
+                        <TouchableOpacity
+                          style={[
+                            styles.timeOptionRow,
+                            active && styles.timeOptionRowActive,
+                          ]}
+                          onPress={() => {
+                            if (timePickerTarget === 'start') {
+                              setCustomStartTime(item.timeSpan);
+                            } else {
+                              setCustomEndTime(item.timeSpan);
+                            }
+                            setTimePickerTarget(null);
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.timeOptionText,
+                              active && styles.timeOptionTextActive,
+                            ]}
+                          >
+                            {item.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    }}
+                  />
+                </View>
+              </TouchableOpacity>
+            </Modal>
           </View>
         </View>
       </Modal>
@@ -1784,5 +2179,237 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  flexOne: {
+    flex: 1,
+  },
+  btnDisabled: {
+    opacity: 0.6,
+  },
+  flexHoursCard: {
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 16,
+    marginTop: 10,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
+  flexHoursTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  flexHoursTitleWrap: {
+    flex: 1,
+  },
+  flexHoursTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  flexHoursSubtitle: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  flexHoursActionBadge: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  flexHoursActionText: {
+    color: '#1D4ED8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  flexHoursPreviewWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 10,
+  },
+  flexHoursPreviewChip: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  flexHoursPreviewChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  flexModalContainer: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 18,
+    maxHeight: '88%',
+  },
+  flexSectionLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  flexEmptyNote: {
+    fontSize: 12,
+    color: '#64748B',
+    fontStyle: 'italic',
+    marginBottom: 6,
+  },
+  flexChipGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  selectedHourChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#DBEAFE',
+    borderColor: '#93C5FD',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 6,
+  },
+  selectedHourChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E40AF',
+  },
+  selectedHourRemove: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1E40AF',
+  },
+  presetSlotChip: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  presetSlotChipActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  presetSlotText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  presetSlotTextActive: {
+    color: '#FFFFFF',
+  },
+  customRangeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 14,
+  },
+  timeBoxBtn: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  timeBoxLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#64748B',
+    textTransform: 'uppercase',
+  },
+  timeBoxValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginTop: 2,
+  },
+  addCustomBtn: {
+    backgroundColor: '#0F172A',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  addCustomBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  saveHoursBtn: {
+    backgroundColor: '#2563EB',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 14,
+  },
+  saveHoursBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  timePickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    padding: 28,
+  },
+  timePickerCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+    maxHeight: 360,
+  },
+  timePickerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 10,
+  },
+  timeOptionRow: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  timeOptionRowActive: {
+    backgroundColor: '#EFF6FF',
+  },
+  timeOptionText: {
+    fontSize: 14,
+    color: '#1E293B',
+  },
+  timeOptionTextActive: {
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  noteRemarksBtn: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  noteRemarksBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#1D4ED8',
   },
 });

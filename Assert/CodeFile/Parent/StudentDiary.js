@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -9,9 +9,40 @@ import {
     Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Sound from 'react-native-nitro-sound';
 
 import { COLORS, RADIUS, SHADOW } from './theme';
-import { getStudentDiary } from '../../services/api';
+import API, { getStudentDiary, getStudentDiarybyTutor } from '../../services/api';
+import NoteRemarksModal from '../NoteRemarksModal';
+
+const audioPlayer = Sound;
+
+const getVoicePath = (item) =>
+    item?.voiceNote || item?.VoiceNote || item?.voiceUrl || item?.VoiceUrl || null;
+
+const getVoiceDurationSeconds = (item) => {
+    const raw = item?.voiceDuration ?? item?.VoiceDuration;
+    const secs = Number(raw);
+    return Number.isFinite(secs) && secs > 0 ? secs : 0;
+};
+
+const getVoiceUrl = (voicePath) => {
+    if (!voicePath) return null;
+
+    const value = String(voicePath).trim();
+    if (/^https?:\/\//i.test(value)) return value;
+
+    const host = String(API.defaults.baseURL || '')
+        .replace(/\/api\/?$/i, '')
+        .replace(/\/$/, '');
+
+    return `${host}/${value.replace(/^\/+/, '')}`;
+};
+
+const formatVoiceTime = (milliseconds) => {
+    const seconds = Math.max(0, Math.floor((Number(milliseconds) || 0) / 1000));
+    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+};
 
 export default function StudentDiaryScreen({ navigation, route }) {
 
@@ -20,7 +51,14 @@ export default function StudentDiaryScreen({ navigation, route }) {
     // ==========================================
 
     const child = route?.params?.child;
+    const parent = route?.params?.parent || {};
     const sid = child?.sid;
+    const parentId = String(parent?.pid ?? child?.pid ?? '').trim();
+    const parentName = parent?.pname ?? parent?.name ?? 'Parent';
+    const viewerRole = String(route?.params?.viewerRole || 'parent').toLowerCase();
+    const isTutorView = viewerRole === 'tutor';
+    const tutorId = Number(route?.params?.tutorId || 0);
+    const tutorName = route?.params?.tutorName || 'Tutor';
 
     // ==========================================
     // STATE
@@ -35,6 +73,98 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
     // Current API result
     const [diaryData, setDiaryData] = useState([]);
+    const [selectedNoteForRemarks, setSelectedNoteForRemarks] = useState(null);
+
+    // Voice note playback state
+    const [playingDid, setPlayingDid] = useState(null);
+    const [isPlaying, setIsPlaying] = useState(false);
+    const [playPosition, setPlayPosition] = useState(0);
+    const [playDuration, setPlayDuration] = useState(0);
+    const startedRef = useRef(false);
+    const mountedRef = useRef(true);
+
+    const stopPlayback = async () => {
+        audioPlayer.removePlayBackListener();
+        audioPlayer.removePlaybackEndListener();
+
+        if (startedRef.current) {
+            startedRef.current = false;
+            try {
+                await audioPlayer.stopPlayer();
+            } catch (error) {
+                console.log('Stop voice note error:', error?.message || error);
+            }
+        }
+
+        if (mountedRef.current) {
+            setPlayingDid(null);
+            setIsPlaying(false);
+            setPlayPosition(0);
+            setPlayDuration(0);
+        }
+    };
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            audioPlayer.removePlayBackListener();
+            audioPlayer.removePlaybackEndListener();
+            if (startedRef.current) {
+                startedRef.current = false;
+                audioPlayer.stopPlayer().catch(() => {});
+            }
+        };
+    }, []);
+
+    const toggleVoicePlayback = async (item) => {
+        const voiceUrl = getVoiceUrl(getVoicePath(item));
+        if (!voiceUrl) return;
+
+        const diaryId = item.did ?? item.Did;
+        try {
+            if (playingDid === diaryId && startedRef.current) {
+                if (isPlaying) {
+                    await audioPlayer.pausePlayer();
+                    setIsPlaying(false);
+                } else {
+                    await audioPlayer.resumePlayer();
+                    setIsPlaying(true);
+                }
+                return;
+            }
+
+            await stopPlayback();
+            setPlayingDid(diaryId);
+
+            audioPlayer.addPlayBackListener((event) => {
+                if (!mountedRef.current) return;
+                setPlayPosition(event.currentPosition || 0);
+                setPlayDuration(event.duration || 0);
+                if (event.duration > 0 && event.currentPosition >= event.duration) {
+                    stopPlayback();
+                }
+            });
+
+            audioPlayer.addPlaybackEndListener(() => {
+                stopPlayback();
+            });
+
+            await audioPlayer.startPlayer(voiceUrl);
+            startedRef.current = true;
+            setIsPlaying(true);
+        } catch (error) {
+            console.log('Voice note playback error:', error?.message || error);
+            startedRef.current = false;
+            audioPlayer.removePlayBackListener();
+            audioPlayer.removePlaybackEndListener();
+            setPlayingDid(null);
+            setIsPlaying(false);
+            setPlayPosition(0);
+            setPlayDuration(0);
+            Alert.alert('Could not play voice note', 'Check your connection and try again.');
+        }
+    };
 
     // ==========================================
     // GET STUDENT DIARY
@@ -52,17 +182,34 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
             setLoading(true);
 
-            console.log(
-                'getStudentDiary:',
-                'sid =',
-                sid,
-                'category =',
-                category
-            );
-
-            // ==================================
-            // API CALL
-            // ==================================
+            // Tutors only see Homework + Subject-Related Notes for subjects they teach
+            if (isTutorView && tutorId > 0) {
+                const res = await getStudentDiarybyTutor(tutorId);
+                const rows = Array.isArray(res?.data) ? res.data : [];
+                const norm = (v) => String(v ?? '').toLowerCase().replace(/\s+/g, '');
+                const wantedCat = norm(category);
+                const filtered = rows
+                    .filter((e) => {
+                        const eSid = Number(e.Sid ?? e.sid ?? 0);
+                        const eCat = norm(e.Category ?? e.category);
+                        return eSid === Number(sid) && eCat === wantedCat;
+                    })
+                    .map((e) => ({
+                        did: e.Did ?? e.did,
+                        ddate: e.DDate ?? e.ddate,
+                        description: e.Description ?? e.description,
+                        category: e.Category ?? e.category,
+                        noteType: e.NoteType ?? e.noteType,
+                        subjectId: e.SubjectId ?? e.subjectId,
+                        sname: e.SubjectName ?? e.subjectName ?? 'Subject',
+                        tname: e.TeacherName ?? e.teacherName ?? 'Unknown',
+                        VoiceNote: e.VoiceNote ?? e.voiceNote,
+                        VoiceDuration: e.VoiceDuration ?? e.voiceDuration,
+                        remarkCount: Number(e.RemarkCount ?? e.remarkCount ?? 0),
+                    }));
+                setDiaryData(filtered);
+                return;
+            }
 
             const res = await getStudentDiary(
                 sid,
@@ -70,11 +217,6 @@ export default function StudentDiaryScreen({ navigation, route }) {
             );
 
             const data = res?.data || [];
-
-            console.log(
-                'Student Diary Response:',
-                data
-            );
 
             setDiaryData(data);
 
@@ -115,6 +257,8 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
     const handleTabChange = (category) => {
 
+        stopPlayback();
+
         console.log(
             'Changing diary category:',
             category
@@ -137,6 +281,8 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
     const openNote = (item) => {
 
+        stopPlayback();
+
         console.log(
             'Opening diary note:',
             item
@@ -155,6 +301,42 @@ export default function StudentDiaryScreen({ navigation, route }) {
             note: item,
 
         });
+    };
+
+    const renderVoiceNote = (item, extraStyle) => {
+        if (!getVoicePath(item)) return null;
+
+        const diaryId = item.did ?? item.Did;
+        const active = playingDid === diaryId;
+        const savedSecs = getVoiceDurationSeconds(item);
+        const timeText = active && playDuration > 0
+            ? `${formatVoiceTime(playPosition)} / ${formatVoiceTime(playDuration)}`
+            : savedSecs > 0
+                ? formatVoiceTime(savedSecs * 1000)
+                : '';
+
+        return (
+            <View style={[styles.voiceNoteRow, extraStyle]}>
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => toggleVoicePlayback(item)}
+                    style={styles.voiceButton}
+                    activeOpacity={0.8}
+                >
+                    <Text style={styles.voiceButtonText}>
+                        {active && isPlaying
+                            ? '❚❚  Pause voice note'
+                            : '▶  Play voice note'}
+                    </Text>
+                </TouchableOpacity>
+                <View style={styles.voiceMeta}>
+                    <Text style={styles.voiceBadge}>🎤 Voice Note</Text>
+                    {timeText ? (
+                        <Text style={styles.voiceTime}>{timeText}</Text>
+                    ) : null}
+                </View>
+            </View>
+        );
     };
 
     // ==========================================
@@ -178,9 +360,14 @@ export default function StudentDiaryScreen({ navigation, route }) {
                     </Text>
 
                     {/* HOMEWORK */}
-                    <Text style={styles.description}>
-                        {item.description || ''}
-                    </Text>
+                    {item.description ? (
+                        <Text style={styles.description}>
+                            {item.description}
+                        </Text>
+                    ) : null}
+
+                    {/* TEACHER VOICE NOTE */}
+                    {renderVoiceNote(item, { marginTop: 10, marginBottom: 0 })}
 
                 </View>
             );
@@ -189,48 +376,48 @@ export default function StudentDiaryScreen({ navigation, route }) {
         // ======================================
         // NOTE
         // ======================================
+        const noteType = String(item.noteType ?? item.NoteType ?? 'general').toLowerCase();
+        const isSubjectNote = noteType === 'subject';
+        const remarkCount = Number(item.remarkCount ?? item.RemarkCount ?? 0);
 
         return (
-            <TouchableOpacity
-                activeOpacity={0.75}
-                style={styles.noteCard}
-                onPress={() => openNote(item)}
-            >
+            <View style={styles.noteCard}>
 
                 {/* NOTE HEADER */}
                 <View style={styles.noteHeader}>
 
                     {/* SUBJECT */}
                     <Text style={styles.noteSubject}>
-                        {item.sname || 'Subject'}
+                        {item.sname || (isSubjectNote ? 'Subject Note' : 'General Note')}
                     </Text>
 
-                    {/* NEW REPLY */}
-                    {item.hasReply === true &&
-                        item.replyRead === false && (
-
-                            <View
-                                style={
-                                    styles.notificationBadge
-                                }
-                            >
-                                <Text
-                                    style={
-                                        styles.notificationText
-                                    }
-                                >
-                                    NEW
-                                </Text>
-                            </View>
-
-                        )}
+                    <View
+                        style={[
+                            styles.noteTypePill,
+                            isSubjectNote ? styles.noteTypePillSubject : styles.noteTypePillGeneral,
+                        ]}
+                    >
+                        <Text
+                            style={[
+                                styles.noteTypePillText,
+                                isSubjectNote ? styles.noteTypePillTextSubject : styles.noteTypePillTextGeneral,
+                            ]}
+                        >
+                            {isSubjectNote ? 'Subject Note' : 'General'}
+                        </Text>
+                    </View>
 
                 </View>
 
                 {/* NOTE DESCRIPTION */}
-                <Text style={styles.noteDescription}>
-                    {item.description || ''}
-                </Text>
+                {item.description ? (
+                    <Text style={styles.noteDescription}>
+                        {item.description}
+                    </Text>
+                ) : null}
+
+                {/* TEACHER VOICE NOTE */}
+                {renderVoiceNote(item)}
 
                 {/* TEACHER */}
                 <View style={styles.teacherRow}>
@@ -245,20 +432,20 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
                 </View>
 
-                {/* COMMENT LINK */}
-                <View style={styles.commentRow}>
-
+                {/* REMARKS LINK */}
+                <TouchableOpacity
+                    style={styles.commentRow}
+                    onPress={() => setSelectedNoteForRemarks(item)}
+                    activeOpacity={0.75}
+                >
                     <Text style={styles.commentLink}>
-                        View / Comment
+                        View / Add Remarks
+                        {remarkCount > 0 ? ` (${remarkCount})` : ''}
                     </Text>
+                    <Text style={styles.commentArrow}>→</Text>
+                </TouchableOpacity>
 
-                    <Text style={styles.commentArrow}>
-                        →
-                    </Text>
-
-                </View>
-
-            </TouchableOpacity>
+            </View>
         );
     };
 
@@ -449,6 +636,28 @@ export default function StudentDiaryScreen({ navigation, route }) {
                 />
 
             )}
+
+            <NoteRemarksModal
+                visible={selectedNoteForRemarks !== null}
+                note={selectedNoteForRemarks}
+                onClose={() => setSelectedNoteForRemarks(null)}
+                canAdd={isTutorView || Boolean(parentId)}
+                authorRole={isTutorView ? 'tutor' : 'parent'}
+                authorId={isTutorView ? tutorId : parentId}
+                authorName={isTutorView ? tutorName : parentName}
+                onRemarkAdded={(did) => {
+                    setDiaryData((prev) =>
+                        prev.map((entry) =>
+                            Number(entry.did ?? entry.Did) === Number(did)
+                                ? {
+                                    ...entry,
+                                    remarkCount: Number(entry.remarkCount ?? entry.RemarkCount ?? 0) + 1,
+                                }
+                                : entry
+                        )
+                    );
+                }}
+            />
 
         </SafeAreaView>
     );
@@ -669,6 +878,50 @@ const styles = StyleSheet.create({
     },
 
     // ==============================================
+    // VOICE NOTE
+    // ==============================================
+
+    voiceNoteRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+        marginBottom: 12,
+        borderRadius: RADIUS.md,
+        backgroundColor: COLORS.blueLight,
+    },
+
+    voiceButton: {
+        paddingVertical: 4,
+        paddingRight: 8,
+    },
+
+    voiceButtonText: {
+        color: COLORS.blue,
+        fontSize: 13,
+        fontWeight: '700',
+    },
+
+    voiceMeta: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+
+    voiceBadge: {
+        color: COLORS.blue,
+        fontSize: 11,
+        fontWeight: '700',
+    },
+
+    voiceTime: {
+        color: COLORS.textSecondary,
+        fontSize: 11,
+        fontWeight: '600',
+    },
+
+    // ==============================================
     // TEACHER
     // ==============================================
 
@@ -784,6 +1037,33 @@ const styles = StyleSheet.create({
         textAlign: 'center',
 
         lineHeight: 20,
+    },
+
+    noteTypePill: {
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+    },
+
+    noteTypePillSubject: {
+        backgroundColor: '#EDE9FE',
+    },
+
+    noteTypePillGeneral: {
+        backgroundColor: '#F1F5F9',
+    },
+
+    noteTypePillText: {
+        fontSize: 10,
+        fontWeight: '700',
+    },
+
+    noteTypePillTextSubject: {
+        color: '#6D28D9',
+    },
+
+    noteTypePillTextGeneral: {
+        color: '#475569',
     },
 
 });

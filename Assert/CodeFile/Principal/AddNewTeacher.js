@@ -1,74 +1,40 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    View,
+    ActivityIndicator,
+    Alert,
+    FlatList,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
     Text,
     TextInput,
     TouchableOpacity,
-    ScrollView,
-    StyleSheet,
-    Alert,
-    Modal,
-    FlatList,
+    View,
 } from 'react-native';
-
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
-import { getAllClasses, addTeacher } from '../../services/api';
+import {
+    addTeacher,
+    deleteTeacher,
+    getAllClasses,
+    getAllTeachers,
+    updateTeacher,
+} from '../../services/api';
+import {
+    PRINCIPAL_COLORS,
+    PickerModal,
+    extractApiError,
+    formatClassLabel,
+    normalizeClass,
+    normalizeTeacher,
+    sortClasses,
+    toList,
+} from './principalHelpers';
 
-// ─── Validation helpers ─────────────────────────────────────────────────
-
-// Set to false if you need to accept single-word names (mononyms).
-const REQUIRE_FIRST_AND_LAST = true;
-
-// Column limits from the database: email varchar(100), phoneno varchar(15).
-// "+" counts as one character, so a stored phone has at most 14 digits.
 const MAX_EMAIL_LENGTH = 100;
 const MAX_PHONE_DIGITS = 14;
 
-/* Trims and collapses repeated whitespace: "  Ali   Ahmed " -> "Ali Ahmed". */
 const normalizeName = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
-
-/*
- * Full name rules (script-independent, so Arabic, Urdu, Chinese, Cyrillic,
- * accented Latin etc. all work):
- *  - 2 to 100 characters after normalising spaces
- *  - letters from any script, plus space, hyphen, apostrophe (' or ’) and period
- *  - no digits and no symbols such as @ # $ % & * ( ) _ + = / \ , ; : ! ? < > [ ] { } | ~ `
- *  - no token starting with punctuation, and no doubled punctuation
- *  - at least two name parts (first + last) when REQUIRE_FIRST_AND_LAST is true
- * Returns an error string, or '' when valid.
- */
-const getNameError = (value) => {
-    const name = normalizeName(value);
-
-    if (name === '') return "Please enter the teacher's full name.";
-    if (name.length < 2) return 'Name is too short.';
-    if (name.length > 100) return 'Name must be 100 characters or fewer.';
-
-    if (/\d/.test(name)) return 'Name cannot contain numbers.';
-    if (/[_!@#$%^&*()+=\[\]{}<>?\/\\|~`:;,"]/.test(name)) {
-        return "Name can only contain letters, spaces, hyphens (-), apostrophes (') and periods (.).";
-    }
-
-    // Tokens must not start with punctuation, and punctuation must not repeat.
-    if (/(^|\s)[-'’.]/.test(name)) return 'Each part of the name must start with a letter.';
-    if (/[-'’]{2,}|\.{2,}|[-'’][ .]|[ ][-'’]/.test(name)) {
-        return 'Name has misplaced punctuation.';
-    }
-    if (/[-'’]$/.test(name)) return 'Name cannot end with a hyphen or apostrophe.';
-
-    if (REQUIRE_FIRST_AND_LAST && name.split(' ').length < 2) {
-        return 'Please enter both first and last name.';
-    }
-
-    return '';
-};
-
-/*
- * Converts what the user typed into E.164 (+<country code><number>).
- * Strips spaces, dashes, dots and parentheses, and turns a leading 00 into +.
- * Returns '' for an empty value.
- */
 const normalizePhone = (value) => {
     let text = String(value ?? '').trim();
     if (text === '') return '';
@@ -77,41 +43,20 @@ const normalizePhone = (value) => {
     return text;
 };
 
-/*
- * Phone rules (ITU-T E.164), optional field:
- *  - must include the country code, starting with +   e.g. +923001234567
- *  - only digits after the +, first digit 1-9 (country codes never start with 0)
- *  - 8 to 14 digits in total (the database column holds 15 characters including the +)
- * Returns an error string, or '' when valid or empty.
- */
-const getPhoneError = (value) => {
-    const phone = normalizePhone(value);
-    if (phone === '') return '';
-
-    if (!phone.startsWith('+')) {
-        return 'Include the country code, e.g. +92 300 1234567.';
-    }
-    if (!/^\+\d+$/.test(phone)) {
-        return 'Phone number can only contain digits after the + sign.';
-    }
-    if (!/^\+[1-9]/.test(phone)) {
-        return 'Country code cannot start with 0.';
-    }
-    const digits = phone.length - 1;
-    if (digits < 8) return 'Phone number is too short.';
-    if (digits > MAX_PHONE_DIGITS) {
-        return `Phone number is too long (maximum ${MAX_PHONE_DIGITS} digits).`;
-    }
-
+const getNameError = (value) => {
+    const name = normalizeName(value);
+    if (name === '') return "Please enter the teacher's full name.";
+    if (name.length < 2) return 'Name is too short.';
+    if (name.length > 100) return 'Name must be 100 characters or fewer.';
+    if (/\d/.test(name)) return 'Name cannot contain numbers.';
     return '';
 };
 
-/* Email: local@domain.tld, no spaces, max 100 chars (database limit). */
 const getEmailError = (value) => {
     const text = String(value ?? '').trim();
     if (text === '') return 'Please enter an email address.';
     if (text.length > MAX_EMAIL_LENGTH) {
-        return `Email is too long (maximum ${MAX_EMAIL_LENGTH} characters).`;
+        return `Email must be ${MAX_EMAIL_LENGTH} characters or fewer.`;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(text)) {
         return 'Please enter a valid email address.';
@@ -119,169 +64,134 @@ const getEmailError = (value) => {
     return '';
 };
 
-const getPasswordError = (value) => {
-    if (String(value ?? '').length < 6) return 'Password must be at least 6 characters.';
+const getPhoneError = (value) => {
+    const phone = normalizePhone(value);
+    if (phone === '') return '';
+    if (!/^\+?[1-9]\d{7,14}$/.test(phone)) {
+        return `Enter a valid phone number (8-${MAX_PHONE_DIGITS} digits, optional +).`;
+    }
     return '';
 };
 
-/*
- * Turns a failed save into a message an end user can understand.
- * Handles duplicate email / phone (MySQL unique keys), bad input, offline and
- * server errors, and never shows raw database or stack-trace text.
- * Returns { field, message }, where field is 'email', 'phoneno' or null.
- */
-const getSaveErrorInfo = (error) => {
-    // No response at all: network down, server unreachable, timeout
-    if (!error?.response) {
-        return {
-            field: null,
-            message: 'Could not reach the server. Please check your internet connection and try again.',
-        };
-    }
-
-    const status = error.response.status;
-    const data = error.response.data;
-
-    // Collect every piece of text the server may have sent back
-    const raw = [
-        typeof data === 'string' ? data : '',
-        data?.message,
-        data?.Message,
-        data?.error,
-        data?.detail,
-        data?.title,
-        data?.innerException,
-        data?.exception,
-        data?.errors ? JSON.stringify(data.errors) : '',
-    ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-
-    const looksDuplicate =
-        status === 409 ||
-        raw.includes('duplicate') ||
-        raw.includes('already exist') ||
-        raw.includes('already registered') ||
-        raw.includes('already in use') ||
-        raw.includes('unique') ||
-        raw.includes('1062');
-
-    if (looksDuplicate) {
-        const mentionsEmail = raw.includes('email');
-        const mentionsPhone = raw.includes('phoneno') || raw.includes('phone');
-
-        if (mentionsEmail && !mentionsPhone) {
-            return {
-                field: 'email',
-                message: 'This email address is already registered to another teacher. Please use a different email.',
-            };
-        }
-        if (mentionsPhone && !mentionsEmail) {
-            return {
-                field: 'phoneno',
-                message: 'This phone number is already registered to another teacher. Please use a different number.',
-            };
-        }
-        return {
-            field: null,
-            message: 'A teacher with this email address or phone number already exists. Please check both and try again.',
-        };
-    }
-
-    if (status === 400 || status === 422) {
-        // A short plain-text reply from the API is usually a readable validation message
-        if (typeof data === 'string' && data.length > 0 && data.length < 150) {
-            return { field: null, message: data };
-        }
-        return { field: null, message: 'Some of the details are not valid. Please check the form and try again.' };
-    }
-
-    if (status === 401 || status === 403) {
-        return { field: null, message: 'You do not have permission to add teachers.' };
-    }
-
-    return {
-        field: null,
-        message: 'Something went wrong while saving. Please try again in a moment.',
-    };
+const getPasswordError = (value, isEditing) => {
+    const pwd = String(value ?? '');
+    if (isEditing && pwd === '') return '';
+    if (pwd.length < 6) return 'Password must be at least 6 characters.';
+    return '';
 };
 
-// ─── Screen ─────────────────────────────────────────────────────────────
-
 export default function AddNewTeacherScreen(props) {
-    const navigation = props.navigation ?? useNavigation();
+    const hookNav = useNavigation();
+    const navigation = props.navigation ?? hookNav;
 
+    const [mode, setMode] = useState('form'); // 'form' | 'list'
+    const [teachers, setTeachers] = useState([]);
+    const [classes, setClasses] = useState([]);
+    const [loadingData, setLoadingData] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+
+    // Form state (used for both Add & Edit)
+    const [editingTeacher, setEditingTeacher] = useState(null);
     const [tname, setTname] = useState('');
     const [email, setEmail] = useState('');
     const [phoneno, setPhoneno] = useState('');
     const [password, setPassword] = useState('');
-    const [loading, setLoading] = useState(false);
-
-    // Inline errors, shown after a field loses focus or after a failed save
+    const [selectedClass, setSelectedClass] = useState(null);
+    const [showClassPicker, setShowClassPicker] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState({ tname: '', email: '', phoneno: '', password: '' });
 
-    // Class dropdown states
-    const [classes, setClasses] = useState([]);
-    const [selectedClass, setSelectedClass] = useState(null);
-    const [showClassList, setShowClassList] = useState(false);
-    const [loadingClasses, setLoadingClasses] = useState(true);
+    const isEditing = editingTeacher !== null;
 
-    useEffect(() => {
-        loadClasses();
+    const loadAll = useCallback(async (isRefresh = false) => {
+        try {
+            if (isRefresh) setRefreshing(true);
+            else setLoadingData(true);
+
+            const [teacherRes, classRes] = await Promise.all([
+                getAllTeachers(),
+                getAllClasses(),
+            ]);
+
+            const classList = sortClasses(
+                toList(classRes).map(normalizeClass).filter((c) => c.cid > 0)
+            );
+            const teacherList = toList(teacherRes)
+                .map(normalizeTeacher)
+                .filter((t) => t.tid > 0);
+
+            setClasses(classList);
+            setTeachers(teacherList);
+        } catch (error) {
+            Alert.alert('Error', extractApiError(error, 'Could not load teachers.'));
+        } finally {
+            setLoadingData(false);
+            setRefreshing(false);
+        }
     }, []);
 
-    // Load and sort classes
-    const loadClasses = async () => {
-        setLoadingClasses(true);
+    useEffect(() => {
+        loadAll();
+    }, [loadAll]);
 
-        try {
-            const response = await getAllClasses();
+    const classLabelMap = useMemo(() => {
+        const map = {};
+        classes.forEach((c) => {
+            map[c.cid] = formatClassLabel(c);
+        });
+        return map;
+    }, [classes]);
 
-            const list = response.data
-                .map((c) => ({
-                    id: Number(c.cid),
-                    name: c.cname,
-                    section: c.section,
-                }))
-                .sort((a, b) => {
-                    const gradeA = parseInt(a.name.match(/\d+/)?.[0] || 0);
-                    const gradeB = parseInt(b.name.match(/\d+/)?.[0] || 0);
+    const filteredTeachers = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return teachers;
+        return teachers.filter(
+            (t) =>
+                t.tname.toLowerCase().includes(q) ||
+                t.email.toLowerCase().includes(q) ||
+                t.phoneno.toLowerCase().includes(q)
+        );
+    }, [teachers, searchQuery]);
 
-                    if (gradeA !== gradeB) {
-                        return gradeA - gradeB;
-                    }
+    const resetForm = () => {
+        setEditingTeacher(null);
+        setTname('');
+        setEmail('');
+        setPhoneno('');
+        setPassword('');
+        setSelectedClass(null);
+        setErrors({ tname: '', email: '', phoneno: '', password: '' });
+    };
 
-                    return String(a.section).localeCompare(String(b.section));
-                });
-
-            setClasses(list);
-        } catch (error) {
-            Alert.alert('Error', 'Could not load classes: ' + error.message);
-        } finally {
-            setLoadingClasses(false);
-        }
+    const startEdit = (teacher) => {
+        setEditingTeacher(teacher);
+        setTname(teacher.tname);
+        setEmail(teacher.email);
+        setPhoneno(teacher.phoneno || '');
+        setPassword('');
+        const cls = classes.find((c) => Number(c.cid) === Number(teacher.cid)) || null;
+        setSelectedClass(cls);
+        setErrors({ tname: '', email: '', phoneno: '', password: '' });
+        setMode('form');
     };
 
     const setFieldError = (field, message) =>
         setErrors((prev) => ({ ...prev, [field]: message }));
 
-    // Clear a field's error as soon as the user edits it again
     const handleChange = (field, setter) => (text) => {
         setter(text);
         if (errors[field]) setFieldError(field, '');
     };
 
-    // Validate every field, show all errors, return true when the form is valid
     const validateForm = () => {
         const next = {
             tname: getNameError(tname),
             email: getEmailError(email),
             phoneno: getPhoneError(phoneno),
-            password: getPasswordError(password),
+            password: getPasswordError(password, isEditing),
         };
         setErrors(next);
-
         const firstError = Object.values(next).find(Boolean);
         if (firstError) {
             Alert.alert('Please check the form', firstError);
@@ -290,382 +200,408 @@ export default function AddNewTeacherScreen(props) {
         return true;
     };
 
-    const handleGoBack = () => {
-        if (navigation?.canGoBack?.()) {
-            navigation.goBack();
-        }
-    };
-
-    // Save teacher
     const handleSave = async () => {
         if (!validateForm()) return;
 
-        setLoading(true);
-
+        setSaving(true);
         try {
             const phone = normalizePhone(phoneno);
-
-            await addTeacher({
+            const payload = {
                 tname: normalizeName(tname),
                 email: email.trim().toLowerCase(),
-                phoneno: phone === '' ? null : phone, // sent in E.164, e.g. +923001234567
+                phoneno: phone === '' ? null : phone,
                 password: password,
-                cid: selectedClass ? selectedClass.id : null,
-            });
+                cid: selectedClass ? selectedClass.cid : null,
+            };
 
-            Alert.alert('Success', 'Teacher saved successfully!', [
-                {
-                    text: 'OK',
-                    onPress: handleGoBack,
-                },
-            ]);
+            if (isEditing) {
+                await updateTeacher({ ...payload, tid: editingTeacher.tid });
+                Alert.alert('Updated', 'Teacher updated successfully.');
+            } else {
+                await addTeacher(payload);
+                Alert.alert('Success', 'Teacher added successfully.');
+            }
+
+            resetForm();
+            await loadAll();
+            setMode('list');
         } catch (error) {
-            console.log('Save teacher error:', error?.response?.data || error.message);
-
-            const { field, message } = getSaveErrorInfo(error);
-
-            // Highlight the field that clashed so the user knows what to change
-            if (field) setFieldError(field, message);
-
             Alert.alert(
-                field === 'email'
-                    ? 'Email already in use'
-                    : field === 'phoneno'
-                        ? 'Phone number already in use'
-                        : 'Could not save teacher',
-                message
+                isEditing ? 'Update Failed' : 'Save Failed',
+                extractApiError(error, 'Could not save teacher.')
             );
         } finally {
-            setLoading(false);
+            setSaving(false);
         }
+    };
+
+    const handleDelete = (teacher) => {
+        Alert.alert(
+            'Delete Teacher',
+            `Are you sure you want to delete "${teacher.tname}"?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await deleteTeacher(teacher.tid);
+                            if (editingTeacher?.tid === teacher.tid) resetForm();
+                            await loadAll();
+                            Alert.alert('Deleted', 'Teacher deleted successfully.');
+                        } catch (error) {
+                            Alert.alert(
+                                'Cannot Delete',
+                                extractApiError(
+                                    error,
+                                    'This teacher may be linked to classes, subjects, or diaries.'
+                                )
+                            );
+                        }
+                    },
+                },
+            ]
+        );
     };
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-            {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity
-                    onPress={handleGoBack}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
+                <TouchableOpacity onPress={() => navigation?.goBack?.()} style={styles.backBtn}>
                     <Text style={styles.backArrow}>←</Text>
                 </TouchableOpacity>
-
-                <Text style={styles.headerTitle}>Add New Teacher</Text>
-
-                <View style={{ width: 24 }} />
+                <Text style={styles.headerTitle}>Manage Teachers</Text>
+                <View style={styles.headerSpacer} />
             </View>
 
-            {/* Form */}
-            <ScrollView
-                contentContainerStyle={styles.form}
-                keyboardShouldPersistTaps="handled"
-            >
-                <Text style={styles.sectionTitle}>Teacher Information</Text>
-
-                <Text style={styles.label}>Full Name</Text>
-
-                <TextInput
-                    style={[styles.input, errors.tname && styles.inputError]}
-                    placeholder="e.g. Ali Ahmed"
-                    value={tname}
-                    onChangeText={handleChange('tname', setTname)}
-                    onBlur={() => setFieldError('tname', getNameError(tname))}
-                    autoCapitalize="words"
-                    autoCorrect={false}
-                    maxLength={100}
-                />
-                {errors.tname ? <Text style={styles.errorText}>{errors.tname}</Text> : null}
-
-                <Text style={styles.label}>Email</Text>
-
-                <TextInput
-                    style={[styles.input, errors.email && styles.inputError]}
-                    placeholder="e.g. teacher@school.com"
-                    value={email}
-                    onChangeText={handleChange('email', setEmail)}
-                    onBlur={() => setFieldError('email', getEmailError(email))}
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    maxLength={MAX_EMAIL_LENGTH}
-                />
-                {errors.email ? <Text style={styles.errorText}>{errors.email}</Text> : null}
-
-                <Text style={styles.label}>Phone Number (optional)</Text>
-
-                <TextInput
-                    style={[styles.input, errors.phoneno && styles.inputError]}
-                    placeholder="+92 300 1234567"
-                    value={phoneno}
-                    onChangeText={handleChange('phoneno', setPhoneno)}
-                    onBlur={() => setFieldError('phoneno', getPhoneError(phoneno))}
-                    keyboardType="phone-pad"
-                    maxLength={22}
-                />
-                {errors.phoneno ? (
-                    <Text style={styles.errorText}>{errors.phoneno}</Text>
-                ) : (
-                    <Text style={styles.hintText}>
-                        International format with country code, e.g. +92 300 1234567
-                    </Text>
-                )}
-
-                <Text style={styles.label}>Password</Text>
-
-                <TextInput
-                    style={[styles.input, errors.password && styles.inputError]}
-                    placeholder="Enter password"
-                    value={password}
-                    onChangeText={handleChange('password', setPassword)}
-                    onBlur={() => setFieldError('password', getPasswordError(password))}
-                    secureTextEntry
-                    autoCapitalize="none"
-                />
-                {errors.password ? (
-                    <Text style={styles.errorText}>{errors.password}</Text>
-                ) : null}
-
-                {/* Assign Class Dropdown */}
-                <Text style={styles.label}>Assign Class (optional)</Text>
-
+            <View style={styles.tabRow}>
                 <TouchableOpacity
-                    style={styles.dropdown}
-                    onPress={() => setShowClassList(true)}
-                    disabled={loadingClasses}
+                    style={[styles.tabBtn, mode === 'form' && styles.tabBtnActive]}
+                    onPress={() => setMode('form')}
                 >
-                    <Text
-                        style={
-                            selectedClass
-                                ? styles.dropdownText
-                                : styles.dropdownPlaceholder
-                        }
-                    >
-                        {loadingClasses
-                            ? 'Loading classes...'
-                            : selectedClass
-                                ? `${selectedClass.name} (${selectedClass.section})`
-                                : 'Select a class'}
+                    <Text style={[styles.tabText, mode === 'form' && styles.tabTextActive]}>
+                        {isEditing ? 'Edit Teacher' : '+ Add Teacher'}
                     </Text>
-
-                    <Text style={styles.dropdownArrow}>▼</Text>
                 </TouchableOpacity>
-            </ScrollView>
-
-            {/* Class List Modal */}
-            <Modal
-                visible={showClassList}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setShowClassList(false)}
-            >
                 <TouchableOpacity
-                    style={styles.modalBackground}
-                    activeOpacity={1}
-                    onPress={() => setShowClassList(false)}
+                    style={[styles.tabBtn, mode === 'list' && styles.tabBtnActive]}
+                    onPress={() => setMode('list')}
                 >
-                    <View
-                        style={styles.modalBox}
-                        onStartShouldSetResponder={() => true}
-                    >
-                        <Text style={styles.modalTitle}>Select a Class</Text>
+                    <Text style={[styles.tabText, mode === 'list' && styles.tabTextActive]}>
+                        All Teachers ({teachers.length})
+                    </Text>
+                </TouchableOpacity>
+            </View>
 
+            {mode === 'form' ? (
+                <ScrollView
+                    contentContainerStyle={styles.form}
+                    keyboardShouldPersistTaps="handled"
+                >
+                    <View style={styles.formHeaderRow}>
+                        <Text style={styles.sectionTitle}>
+                            {isEditing ? `Editing: ${editingTeacher.tname}` : 'Teacher Information'}
+                        </Text>
+                        {isEditing ? (
+                            <TouchableOpacity onPress={resetForm}>
+                                <Text style={styles.cancelEditText}>Cancel Edit</Text>
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
+
+                    <Text style={styles.label}>Full Name</Text>
+                    <TextInput
+                        style={[styles.input, errors.tname && styles.inputError]}
+                        placeholder="e.g. Ali Ahmed"
+                        placeholderTextColor={PRINCIPAL_COLORS.textLight}
+                        value={tname}
+                        onChangeText={handleChange('tname', setTname)}
+                        autoCapitalize="words"
+                        maxLength={100}
+                    />
+                    {errors.tname ? <Text style={styles.errorText}>{errors.tname}</Text> : null}
+
+                    <Text style={styles.label}>Email</Text>
+                    <TextInput
+                        style={[styles.input, errors.email && styles.inputError]}
+                        placeholder="e.g. teacher@school.com"
+                        placeholderTextColor={PRINCIPAL_COLORS.textLight}
+                        value={email}
+                        onChangeText={handleChange('email', setEmail)}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        maxLength={MAX_EMAIL_LENGTH}
+                    />
+                    {errors.email ? <Text style={styles.errorText}>{errors.email}</Text> : null}
+
+                    <Text style={styles.label}>Phone Number (optional)</Text>
+                    <TextInput
+                        style={[styles.input, errors.phoneno && styles.inputError]}
+                        placeholder="+923001234567"
+                        placeholderTextColor={PRINCIPAL_COLORS.textLight}
+                        value={phoneno}
+                        onChangeText={handleChange('phoneno', setPhoneno)}
+                        keyboardType="phone-pad"
+                        maxLength={22}
+                    />
+                    {errors.phoneno ? <Text style={styles.errorText}>{errors.phoneno}</Text> : null}
+
+                    <Text style={styles.label}>
+                        {isEditing ? 'New Password (leave blank to keep current)' : 'Password'}
+                    </Text>
+                    <TextInput
+                        style={[styles.input, errors.password && styles.inputError]}
+                        placeholder={isEditing ? 'Leave blank to keep unchanged' : 'Min 6 characters'}
+                        placeholderTextColor={PRINCIPAL_COLORS.textLight}
+                        value={password}
+                        onChangeText={handleChange('password', setPassword)}
+                        secureTextEntry
+                        autoCapitalize="none"
+                    />
+                    {errors.password ? <Text style={styles.errorText}>{errors.password}</Text> : null}
+
+                    <Text style={styles.label}>Class Teacher Of (optional)</Text>
+                    <TouchableOpacity
+                        style={styles.dropdown}
+                        onPress={() => setShowClassPicker(true)}
+                    >
+                        <Text style={selectedClass ? styles.dropdownText : styles.dropdownPlaceholder}>
+                            {selectedClass ? formatClassLabel(selectedClass) : 'None selected'}
+                        </Text>
+                        <Text style={styles.dropdownArrow}>▼</Text>
+                    </TouchableOpacity>
+                    {selectedClass ? (
+                        <TouchableOpacity onPress={() => setSelectedClass(null)}>
+                            <Text style={styles.clearLink}>Clear assigned class</Text>
+                        </TouchableOpacity>
+                    ) : null}
+
+                    <TouchableOpacity
+                        style={[styles.saveBtn, saving && styles.disabledBtn]}
+                        onPress={handleSave}
+                        disabled={saving}
+                    >
+                        {saving ? (
+                            <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                            <Text style={styles.saveBtnText}>
+                                {isEditing ? 'Update Teacher' : 'Save Teacher'}
+                            </Text>
+                        )}
+                    </TouchableOpacity>
+                </ScrollView>
+            ) : (
+                <View style={styles.listWrap}>
+                    <TextInput
+                        style={styles.searchInput}
+                        placeholder="Search by name, email, or phone..."
+                        placeholderTextColor={PRINCIPAL_COLORS.textLight}
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                    />
+
+                    {loadingData ? (
+                        <ActivityIndicator size="large" color={PRINCIPAL_COLORS.blue} style={styles.loader} />
+                    ) : (
                         <FlatList
-                            data={classes}
-                            keyExtractor={(item) => String(item.id)}
-                            ListEmptyComponent={
-                                <Text style={styles.emptyText}>No classes found.</Text>
+                            data={filteredTeachers}
+                            keyExtractor={(item) => String(item.tid)}
+                            refreshControl={
+                                <RefreshControl refreshing={refreshing} onRefresh={() => loadAll(true)} />
                             }
+                            ListEmptyComponent={
+                                <Text style={styles.emptyText}>No teachers found.</Text>
+                            }
+                            contentContainerStyle={styles.listContent}
                             renderItem={({ item }) => (
-                                <TouchableOpacity
-                                    style={[
-                                        styles.classItem,
-                                        selectedClass?.id === item.id &&
-                                            styles.classItemSelected,
-                                    ]}
-                                    onPress={() => {
-                                        setSelectedClass(item);
-                                        setShowClassList(false);
-                                    }}
-                                >
-                                    <Text style={styles.classItemText}>
-                                        {item.name} ({item.section})
-                                    </Text>
-                                </TouchableOpacity>
+                                <View style={styles.card}>
+                                    <View style={styles.cardInfo}>
+                                        <Text style={styles.cardTitle}>{item.tname}</Text>
+                                        <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
+                                        {item.phoneno ? (
+                                            <Text style={styles.cardSub}>{item.phoneno}</Text>
+                                        ) : null}
+                                        {item.cid && classLabelMap[item.cid] ? (
+                                            <Text style={styles.cardBadge}>
+                                                Class Teacher: {classLabelMap[item.cid]}
+                                            </Text>
+                                        ) : null}
+                                    </View>
+                                    <View style={styles.cardActions}>
+                                        <TouchableOpacity
+                                            style={styles.editBtn}
+                                            onPress={() => startEdit(item)}
+                                        >
+                                            <Text style={styles.editBtnText}>Edit</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={styles.deleteBtn}
+                                            onPress={() => handleDelete(item)}
+                                        >
+                                            <Text style={styles.deleteBtnText}>Delete</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
                             )}
                         />
-                    </View>
-                </TouchableOpacity>
-            </Modal>
+                    )}
+                </View>
+            )}
 
-            {/* Save Button */}
-            <View style={styles.footer}>
-                <TouchableOpacity
-                    style={[styles.saveBtn, loading && { opacity: 0.6 }]}
-                    onPress={handleSave}
-                    disabled={loading}
-                >
-                    <Text style={styles.saveBtnText}>
-                        {loading ? 'Saving...' : 'Save Teacher Profile'}
-                    </Text>
-                </TouchableOpacity>
-            </View>
+            <PickerModal
+                visible={showClassPicker}
+                title="Select Class Section"
+                items={classes}
+                keyExtractor={(item) => String(item.cid)}
+                getLabel={(item) => formatClassLabel(item)}
+                emptyText="No classes found."
+                onSelect={(item) => {
+                    setSelectedClass(item);
+                    setShowClassPicker(false);
+                }}
+                onClose={() => setShowClassPicker(false)}
+            />
         </SafeAreaView>
     );
 }
 
-// Styles
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#F4F6F9',
-    },
-
+    container: { flex: 1, backgroundColor: PRINCIPAL_COLORS.bg },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#FFFFFF',
-        padding: 16,
+        backgroundColor: PRINCIPAL_COLORS.white,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: PRINCIPAL_COLORS.border,
     },
-
-    backArrow: {
-        fontSize: 24,
-    },
-
-    headerTitle: {
-        fontSize: 19,
-        fontWeight: 'bold',
-    },
-
-    form: {
-        padding: 18,
-    },
-
-    sectionTitle: {
-        fontSize: 14,
-        fontWeight: 'bold',
-        color: '#1976D2',
-        marginTop: 8,
-        marginBottom: 12,
-    },
-
-    label: {
-        fontSize: 14,
-        fontWeight: 'bold',
-        marginBottom: 6,
-    },
-
-    input: {
-        backgroundColor: '#FFFFFF',
+    backBtn: { padding: 4 },
+    backArrow: { fontSize: 22, color: PRINCIPAL_COLORS.textDark, fontWeight: '600' },
+    headerTitle: { fontSize: 18, fontWeight: '700', color: PRINCIPAL_COLORS.textDark },
+    headerSpacer: { width: 30 },
+    tabRow: {
+        flexDirection: 'row',
+        backgroundColor: PRINCIPAL_COLORS.white,
+        margin: 14,
+        marginBottom: 8,
+        padding: 4,
+        borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#DDDDDD',
-        borderRadius: 10,
-        padding: 12,
-        fontSize: 14,
-        marginBottom: 16,
+        borderColor: PRINCIPAL_COLORS.border,
     },
-
-    inputError: {
-        borderColor: '#DC2626',
-        marginBottom: 4,
-    },
-
-    errorText: {
-        color: '#DC2626',
-        fontSize: 12,
-        marginBottom: 14,
-    },
-
-    hintText: {
-        color: '#777777',
-        fontSize: 12,
-        marginTop: -10,
-        marginBottom: 14,
-    },
-
-    dropdown: {
+    tabBtn: { flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center' },
+    tabBtnActive: { backgroundColor: PRINCIPAL_COLORS.blue },
+    tabText: { fontSize: 13.5, fontWeight: '600', color: PRINCIPAL_COLORS.textMid },
+    tabTextActive: { color: PRINCIPAL_COLORS.white },
+    form: { padding: 16, paddingBottom: 32 },
+    formHeaderRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#FFFFFF',
-        borderWidth: 1,
-        borderColor: '#DDDDDD',
-        borderRadius: 10,
-        padding: 12,
-        marginBottom: 16,
-    },
-
-    dropdownText: {
-        fontSize: 14,
-        color: '#000000',
-    },
-
-    dropdownPlaceholder: {
-        fontSize: 14,
-        color: '#999999',
-    },
-
-    dropdownArrow: {
-        fontSize: 12,
-        color: '#777777',
-    },
-
-    modalBackground: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.4)',
-        justifyContent: 'center',
-        padding: 24,
-    },
-
-    modalBox: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 14,
-        padding: 16,
-        maxHeight: 400,
-    },
-
-    modalTitle: {
-        fontSize: 16,
-        fontWeight: 'bold',
         marginBottom: 10,
     },
-
-    classItem: {
-        padding: 12,
-        borderRadius: 8,
+    sectionTitle: { fontSize: 14, fontWeight: '700', color: PRINCIPAL_COLORS.blue },
+    cancelEditText: { fontSize: 13, fontWeight: '600', color: PRINCIPAL_COLORS.red },
+    label: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: PRINCIPAL_COLORS.textDark,
+        marginTop: 10,
+        marginBottom: 5,
     },
-
-    classItemSelected: {
-        backgroundColor: '#E3F0FF',
+    input: {
+        backgroundColor: PRINCIPAL_COLORS.white,
+        borderWidth: 1,
+        borderColor: PRINCIPAL_COLORS.border,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 11,
+        fontSize: 15,
+        color: PRINCIPAL_COLORS.textDark,
     },
-
-    classItemText: {
-        fontSize: 14,
-        color: '#000000',
-    },
-
-    emptyText: {
-        textAlign: 'center',
-        color: '#999999',
-        padding: 12,
-    },
-
-    footer: {
-        backgroundColor: '#FFFFFF',
-        padding: 16,
-    },
-
-    saveBtn: {
-        backgroundColor: '#1976D2',
-        borderRadius: 12,
-        padding: 15,
+    inputError: { borderColor: PRINCIPAL_COLORS.red },
+    errorText: { fontSize: 12, color: PRINCIPAL_COLORS.red, marginTop: 4 },
+    dropdown: {
+        backgroundColor: PRINCIPAL_COLORS.white,
+        borderWidth: 1,
+        borderColor: PRINCIPAL_COLORS.border,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
         alignItems: 'center',
     },
-
-    saveBtnText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: 'bold',
+    dropdownText: { fontSize: 15, color: PRINCIPAL_COLORS.textDark },
+    dropdownPlaceholder: { fontSize: 15, color: PRINCIPAL_COLORS.textLight },
+    dropdownArrow: { fontSize: 12, color: PRINCIPAL_COLORS.textMid },
+    clearLink: { fontSize: 12.5, color: PRINCIPAL_COLORS.blue, marginTop: 6, fontWeight: '600' },
+    saveBtn: {
+        backgroundColor: PRINCIPAL_COLORS.blue,
+        borderRadius: 12,
+        paddingVertical: 14,
+        alignItems: 'center',
+        marginTop: 22,
     },
+    disabledBtn: { opacity: 0.6 },
+    saveBtnText: { color: PRINCIPAL_COLORS.white, fontSize: 15.5, fontWeight: '700' },
+    listWrap: { flex: 1, paddingHorizontal: 14 },
+    searchInput: {
+        backgroundColor: PRINCIPAL_COLORS.white,
+        borderWidth: 1,
+        borderColor: PRINCIPAL_COLORS.border,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        fontSize: 14,
+        color: PRINCIPAL_COLORS.textDark,
+        marginBottom: 10,
+    },
+    loader: { marginTop: 40 },
+    listContent: { paddingBottom: 24 },
+    emptyText: { textAlign: 'center', color: PRINCIPAL_COLORS.textMid, marginTop: 40 },
+    card: {
+        backgroundColor: PRINCIPAL_COLORS.white,
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 10,
+        borderWidth: 1,
+        borderColor: PRINCIPAL_COLORS.border,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    cardInfo: { flex: 1, paddingRight: 10 },
+    cardTitle: { fontSize: 15.5, fontWeight: '700', color: PRINCIPAL_COLORS.textDark },
+    cardSub: { fontSize: 12.5, color: PRINCIPAL_COLORS.textMid, marginTop: 2 },
+    cardBadge: {
+        alignSelf: 'flex-start',
+        marginTop: 6,
+        fontSize: 11.5,
+        fontWeight: '700',
+        color: PRINCIPAL_COLORS.blue,
+        backgroundColor: PRINCIPAL_COLORS.blueLight,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 6,
+    },
+    cardActions: { flexDirection: 'row', gap: 8 },
+    editBtn: {
+        backgroundColor: PRINCIPAL_COLORS.blueLight,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 8,
+    },
+    editBtnText: { color: PRINCIPAL_COLORS.blue, fontSize: 12.5, fontWeight: '700' },
+    deleteBtn: {
+        backgroundColor: '#FEE2E2',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 8,
+    },
+    deleteBtnText: { color: PRINCIPAL_COLORS.red, fontSize: 12.5, fontWeight: '700' },
 });

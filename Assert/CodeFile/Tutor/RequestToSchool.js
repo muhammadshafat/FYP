@@ -13,9 +13,10 @@ import {
   View,
 } from 'react-native';
 import {
-  getTutorRequestClasses,
+  getBaseClasses,
+  getSubjectsByBaseClass,
   getTutorRequestSchools,
-  getTutorRequestSubjects,
+  getTutorSchoolRequestsByTutor,
   submitTutorCourseRequest,
 } from '../../services/api';
 
@@ -100,6 +101,36 @@ export default function RequestToSchool({ navigation, route }) {
   const [loadingClasses, setLoadingClasses] = useState(false);
   const [loadingSubjects, setLoadingSubjects] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [existingSubjectKeys, setExistingSubjectKeys] = useState(() => new Set());
+
+  const makeSubjectKey = (baseClassId, subjectName) =>
+    `${Number(baseClassId)}|${String(subjectName || '').trim().toLowerCase()}`;
+
+  const loadExistingForTutor = async (schoolId) => {
+    if (!tutorId) {
+      setExistingSubjectKeys(new Set());
+      return new Set();
+    }
+    try {
+      const res = await getTutorSchoolRequestsByTutor(tutorId);
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      const set = new Set();
+      rows.forEach((row) => {
+        const rowSchoolId = Number(row.schoolId ?? row.SchoolId ?? 0);
+        if (schoolId > 0 && rowSchoolId > 0 && rowSchoolId !== schoolId) return;
+        const baseClassId = Number(row.baseClassId ?? row.BaseClassId ?? row.classId ?? row.ClassId ?? 0);
+        const subjectName = row.subjectName ?? row.SubjectName ?? '';
+        if (baseClassId > 0 && subjectName) {
+          set.add(makeSubjectKey(baseClassId, subjectName));
+        }
+      });
+      setExistingSubjectKeys(set);
+      return set;
+    } catch {
+      setExistingSubjectKeys(new Set());
+      return new Set();
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -149,16 +180,18 @@ export default function RequestToSchool({ navigation, route }) {
     setOfferings([]);
     setLoadingClasses(true);
     try {
-      const res = await getTutorRequestClasses(school.schoolId);
+      const [res] = await Promise.all([
+        getBaseClasses(school.schoolId),
+        loadExistingForTutor(school.schoolId),
+      ]);
       const rows = Array.isArray(res.data) ? res.data : [];
       setClasses(rows.map((item) => {
         const id = item.cid ?? item.Cid;
-        const name = item.cname ?? item.Cname ?? `Class ${id}`;
-        const section = item.section ?? item.Section;
+        const name = String(item.cname ?? item.Cname ?? `Class ${id}`).trim();
         return {
           id,
           classId: Number(id),
-          label: section ? `${name} - ${section}` : name,
+          label: name,
         };
       }));
     } catch (error) {
@@ -177,17 +210,22 @@ export default function RequestToSchool({ navigation, route }) {
     setSelectedCourses([]);
     setLoadingSubjects(true);
     try {
-      const res = await getTutorRequestSubjects(classOption.classId);
+      const [res, latestKeys] = await Promise.all([
+        getSubjectsByBaseClass(classOption.classId),
+        selectedSchool ? loadExistingForTutor(selectedSchool.schoolId) : Promise.resolve(existingSubjectKeys),
+      ]);
       const rows = Array.isArray(res.data) ? res.data : [];
-      setSubjects(rows.map((item) => {
-        const id = item.sid ?? item.Sid;
-        return { id: Number(id), label: item.sname ?? item.Sname ?? `Subject ${id}` };
-      }));
-    } catch (error) {
-      Alert.alert(
-        'Could not load subjects',
-        error?.response?.data?.message || 'Please try selecting the class again.'
+      const blocked = latestKeys || existingSubjectKeys;
+      setSubjects(
+        rows
+          .map((item) => {
+            const id = item.sid ?? item.Sid;
+            return { id: Number(id), label: String(item.sname ?? item.Sname ?? `Subject ${id}`).trim() };
+          })
+          .filter((subj) => !blocked.has(makeSubjectKey(classOption.classId, subj.label)))
       );
+    } catch {
+      setSubjects([]);
     } finally {
       setLoadingSubjects(false);
     }
@@ -265,6 +303,8 @@ export default function RequestToSchool({ navigation, route }) {
         offering.courses.map((course) => ({
           classId: offering.classId,
           subjectId: course.subjectId,
+          subjectName: course.subjectName,
+          allSections: true,
           feePerMonth: course.feePerMonth,
         }))
       ),

@@ -20,20 +20,25 @@ import {
 // Frontend tab values mapped to exact MySQL status values
 const TABS = [
   { label: 'Pending', value: 'pending', apiStatus: 'pending' },
-  { label: 'Accepted', value: 'accepted', apiStatus: 'accept' },
-  { label: 'Rejected', value: 'rejected', apiStatus: 'reject' },
+  { label: 'Active', value: 'active', apiStatus: 'active' },
+  { label: 'Suspended', value: 'suspended', apiStatus: 'suspended' },
 ];
 
 // Convert backend status into frontend display status
 const normalizeStatus = (status) => {
-  const value = String(status || '').toLowerCase();
+  const value = String(status || '').trim().toLowerCase();
 
-  if (value === 'accept' || value === 'accepted') {
-    return 'accepted';
+  if (value === 'active' || value === 'accept' || value === 'accepted') {
+    return 'active';
   }
 
-  if (value === 'reject' || value === 'rejected') {
-    return 'rejected';
+  if (
+    value === 'suspended' ||
+    value === 'suspend' ||
+    value === 'reject' ||
+    value === 'rejected'
+  ) {
+    return 'suspended';
   }
 
   return 'pending';
@@ -134,15 +139,15 @@ export default function PrincipalTutorRequests({ navigation, route }) {
     loadRequests(false);
   };
 
-  // ACCEPT OR REJECT REQUEST
+  // ACTIVATE OR SUSPEND TUTOR
   const changeStatus = (item, newStatus) => {
-    const dbStatus = newStatus === 'accepted' ? 'accept' : 'reject';
+    const dbStatus = newStatus === 'active' ? 'active' : 'suspended';
 
-    const actionText = newStatus === 'accepted' ? 'accept' : 'reject';
+    const actionText = newStatus === 'active' ? 'activate' : 'suspend';
 
     Alert.alert(
       'Confirm Action',
-      `Are you sure you want to ${actionText} this tutor request?`,
+      `Are you sure you want to ${actionText} this tutor?`,
       [
         {
           text: 'Cancel',
@@ -154,7 +159,7 @@ export default function PrincipalTutorRequests({ navigation, route }) {
             try {
               setUpdatingId(item.id);
 
-              // Send exact status expected by repository
+              // Send exact status expected by repository (active | suspended)
               const response = await updateSchoolTutorRequestStatus(
                 item.id,
                 dbStatus
@@ -166,7 +171,7 @@ export default function PrincipalTutorRequests({ navigation, route }) {
 
               Alert.alert(
                 'Success',
-                `Tutor request ${actionText}ed successfully.`
+                `Tutor status updated to ${dbStatus}.`
               );
 
               // Reload currently selected tab
@@ -180,7 +185,7 @@ export default function PrincipalTutorRequests({ navigation, route }) {
                 'Error',
                 error.response?.data?.message ||
                   error.response?.data?.title ||
-                  'Unable to update tutor request.'
+                  'Unable to update tutor status.'
               );
             } finally {
               setUpdatingId(null);
@@ -193,9 +198,9 @@ export default function PrincipalTutorRequests({ navigation, route }) {
 
   // RENDER REQUEST CARD
   const renderRequest = ({ item }) => {
-    const canAccept = item.status === 'pending' || item.status === 'rejected';
+    const canActivate = item.status === 'pending' || item.status === 'suspended';
 
-    const canReject = item.status === 'pending' || item.status === 'accepted';
+    const canSuspend = item.status === 'pending' || item.status === 'active';
 
     return (
       <View style={styles.card}>
@@ -211,7 +216,7 @@ export default function PrincipalTutorRequests({ navigation, route }) {
               styles.statusBadge,
               item.status === 'pending'
                 ? styles.pendingBadge
-                : item.status === 'accepted'
+                : item.status === 'active'
                 ? styles.acceptedBadge
                 : styles.rejectedBadge,
             ]}
@@ -227,7 +232,6 @@ export default function PrincipalTutorRequests({ navigation, route }) {
 
           <Text style={styles.detailValue}>
             {item.className || item.classId || 'N/A'}
-            {item.classSection ? ` (${item.classSection})` : ''}
           </Text>
         </View>
 
@@ -253,21 +257,21 @@ export default function PrincipalTutorRequests({ navigation, route }) {
           <ActivityIndicator size="small" color="#2563EB" />
         ) : (
           <View style={styles.buttonRow}>
-            {canAccept && (
+            {canActivate && (
               <TouchableOpacity
                 style={styles.acceptButton}
-                onPress={() => changeStatus(item, 'accepted')}
+                onPress={() => changeStatus(item, 'active')}
               >
-                <Text style={styles.buttonText}>Accept</Text>
+                <Text style={styles.buttonText}>Active</Text>
               </TouchableOpacity>
             )}
 
-            {canReject && (
+            {canSuspend && (
               <TouchableOpacity
                 style={styles.rejectButton}
-                onPress={() => changeStatus(item, 'rejected')}
+                onPress={() => changeStatus(item, 'suspended')}
               >
-                <Text style={styles.buttonText}>Reject</Text>
+                <Text style={styles.buttonText}>Suspend</Text>
               </TouchableOpacity>
             )}
           </View>

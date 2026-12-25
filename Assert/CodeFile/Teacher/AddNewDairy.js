@@ -13,10 +13,11 @@ import {
     ActivityIndicator,
     Platform,
     PermissionsAndroid,
+    Linking,
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AudioRecorderPlayer from 'react-native-audio-recorder-player';
+import Sound from 'react-native-nitro-sound';
 
 import {
     getTeacherClasses,
@@ -38,8 +39,21 @@ const RED = '#E53935';
 
 const STUDENT_LIST_MAX_HEIGHT = 320;
 
+const normalizeRecordingUri = (uri) => {
+    if (!uri) return null;
+
+    const value = String(uri).trim();
+    if (value.startsWith('file:')) {
+        // The Android recorder can return file:////absolute/path. FormData
+        // needs the canonical file:///absolute/path URI to read the file.
+        return value.replace(/^file:\/{4,}/i, 'file:///');
+    }
+
+    return value.startsWith('/') ? `file://${value}` : value;
+};
+
 // ONE SHARED RECORDER / PLAYER INSTANCE
-const audioRecorderPlayer = new AudioRecorderPlayer();
+const audioRecorderPlayer = Sound;
 
 // ERROR MESSAGE
 const getErrorMessage = (error) => {
@@ -251,6 +265,8 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     const [selectedStudents, setSelectedStudents] = useState([]);
 
     const [category, setCategory] = useState('HomeWork');
+    // 'general' (parent + teacher only) | 'subject' (parent + teacher + tutors teaching that subject)
+    const [noteType, setNoteType] = useState('general');
     const [description, setDescription] = useState('');
 
     const [loadingClasses, setLoadingClasses] = useState(false);
@@ -282,6 +298,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
             // STOP RECORDING / PLAYBACK AND REMOVE LISTENERS
             audioRecorderPlayer.removeRecordBackListener();
             audioRecorderPlayer.removePlayBackListener();
+            audioRecorderPlayer.removePlaybackEndListener();
 
             if (isRecordingRef.current) {
                 audioRecorderPlayer.stopRecorder().catch(() => {});
@@ -506,16 +523,17 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     const resetPlayer = async () => {
 
         audioRecorderPlayer.removePlayBackListener();
+        audioRecorderPlayer.removePlaybackEndListener();
 
         if (playerStartedRef.current) {
+
+            playerStartedRef.current = false;
 
             try {
                 await audioRecorderPlayer.stopPlayer();
             } catch (error) {
                 console.log('Stop player error:', error);
             }
-
-            playerStartedRef.current = false;
         }
 
         if (mountedRef.current) {
@@ -544,17 +562,31 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
             setVoiceUri(null);
             setRecordSeconds(0);
 
-            // DEFAULT SETTINGS RECORD AAC (.m4a on iOS, .mp4 container on Android)
-            await audioRecorderPlayer.startRecorder();
-
+            audioRecorderPlayer.removeRecordBackListener();
             audioRecorderPlayer.addRecordBackListener((e) => {
 
                 if (mountedRef.current) {
-                    setRecordSeconds(
-                        Math.floor((e.currentPosition || 0) / 1000)
-                    );
+                    const secs =
+                        typeof e?.recordSecs === 'number' && e.recordSecs > 0
+                            ? Math.floor(e.recordSecs)
+                            : Math.floor((e?.currentPosition || 0) / 1000);
+                    setRecordSeconds(secs);
                 }
 
+            });
+
+            // DEFAULT SETTINGS RECORD AAC (.m4a on iOS, .mp4 container on Android)
+            await audioRecorderPlayer.startRecorder(undefined, {
+                OutputFormatAndroid: 2, // MPEG_4 container
+                AudioEncoderAndroid: 3, // AAC
+                AudioQuality: 'medium',
+                AudioSamplingRate: 44100,
+                AudioEncodingBitRate: 128000,
+                AudioChannels: 1,
+                AVFormatIDKeyIOS: 'aac',
+                AVSampleRateKeyIOS: 44100,
+                AVNumberOfChannelsKeyIOS: 1,
+                AVEncoderAudioQualityKeyIOS: 96,
             });
 
             isRecordingRef.current = true;
@@ -564,10 +596,31 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
             console.log('Start recording error:', error);
 
+            audioRecorderPlayer.removeRecordBackListener();
             isRecordingRef.current = false;
             setIsRecording(false);
 
-            Alert.alert('Could not record', 'Please try again.');
+            const errorMessage = String(error?.message || error || 'Unknown recorder error');
+            const permissionDenied = /record permission not granted|microphone.*denied|permission.*denied/i.test(errorMessage);
+
+            if (Platform.OS === 'ios' && permissionDenied) {
+                Alert.alert(
+                    'Microphone access is off',
+                    'Allow microphone access for FYP in Settings > Privacy & Security > Microphone, then try recording again.',
+                    [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                            text: 'Open Settings',
+                            onPress: () => Linking.openSettings(),
+                        },
+                    ]
+                );
+            } else {
+                Alert.alert(
+                    'Could not start recording',
+                    `${errorMessage}\n\nCheck microphone access and try again.`
+                );
+            }
 
         }
     };
@@ -577,13 +630,18 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
         try {
 
-            const uri = await audioRecorderPlayer.stopRecorder();
+            const rawUri = await audioRecorderPlayer.stopRecorder();
+            const uri = normalizeRecordingUri(rawUri);
 
             audioRecorderPlayer.removeRecordBackListener();
 
             isRecordingRef.current = false;
 
             setIsRecording(false);
+            if (!uri || rawUri === 'recorder already stopped') {
+                throw new Error('Recorder returned an empty audio path.');
+            }
+
             setVoiceUri(uri);
 
         } catch (error) {
@@ -595,7 +653,10 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
             isRecordingRef.current = false;
             setIsRecording(false);
 
-            Alert.alert('Could not save recording', 'Please try again.');
+            Alert.alert(
+                'Could not finish recording',
+                `${error?.message || 'The recorder could not save the audio file.'}\n\nTry recording again.`
+            );
 
         }
     };
@@ -623,10 +684,13 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                 return;
             }
 
-            // START FROM BEGINNING
-            await audioRecorderPlayer.startPlayer(voiceUri);
+            if (!voiceUri) {
+                throw new Error('No recorded audio file to play.');
+            }
 
-            playerStartedRef.current = true;
+            // REGISTER LISTENERS BEFORE STARTING SO INITIAL TICKS ARE NOT MISSED
+            audioRecorderPlayer.removePlayBackListener();
+            audioRecorderPlayer.removePlaybackEndListener();
 
             audioRecorderPlayer.addPlayBackListener((e) => {
 
@@ -640,12 +704,22 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
             });
 
+            audioRecorderPlayer.addPlaybackEndListener(() => {
+                resetPlayer();
+            });
+
+            // START FROM BEGINNING
+            await audioRecorderPlayer.startPlayer(voiceUri);
+
+            playerStartedRef.current = true;
             setIsPlaying(true);
 
         } catch (error) {
 
             console.log('Playback error:', error);
 
+            audioRecorderPlayer.removePlayBackListener();
+            audioRecorderPlayer.removePlaybackEndListener();
             playerStartedRef.current = false;
             setIsPlaying(false);
 
@@ -665,14 +739,28 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     };
 
 
-    // VALIDATION (description optional when a voice note exists)
+    const needsSubject = category === 'HomeWork' || noteType === 'subject';
+
+    // VALIDATION (description optional when a voice note exists; subject optional for general note)
     const isValid = Boolean(
         selectedClass &&
-        selectedSubject &&
+        (!needsSubject || selectedSubject) &&
         !isRecording &&
         (description.trim().length > 0 || voiceUri) &&
         (category === 'HomeWork' || selectedStudents.length > 0)
     );
+
+
+    // GO BACK TO PREVIOUS SCREEN
+    const handleBack = () => {
+
+        if (submitting) return;
+
+        if (navigation.canGoBack()) {
+            navigation.goBack();
+        }
+
+    };
 
 
     // SUBMIT
@@ -684,7 +772,11 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
             Alert.alert(
                 'Missing information',
-                'Select a class, a subject, and add a description or voice note. For notes, select at least one student.'
+                category === 'HomeWork'
+                    ? 'Select a class, a subject, and add a description or voice note.'
+                    : noteType === 'subject'
+                        ? 'Select a class, a subject, at least one student, and add a description or voice note.'
+                        : 'Select a class, at least one student, and add a description or voice note.'
             );
 
             return;
@@ -706,7 +798,18 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
                     const res = await uploadVoice(voiceUri);
 
-                    voiceNote = res.data?.voiceNote || null;
+                    voiceNote =
+                        res.data?.voiceNote ||
+                        res.data?.VoiceNote ||
+                        res.data?.voiceUrl ||
+                        res.data?.VoiceUrl ||
+                        null;
+
+                    if (!voiceNote) {
+                        throw new Error(
+                            'The server did not return a saved voice note path.'
+                        );
+                    }
 
                 } catch (error) {
 
@@ -734,7 +837,8 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     sid_Student: 0,
                     description: trimmedDescription,
                     category: 'HomeWork',
-                    voiceNote,
+                    voiceNote: voiceNote,
+                    voiceDuration: voiceUri ? Math.max(1, recordSeconds) : null,
                 });
 
                 Alert.alert(
@@ -756,11 +860,13 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     addNoteDiary({
                         tid,
                         cid: Number(selectedClass.cid),
-                        sid: Number(selectedSubject.sid),
+                        sid: noteType === 'subject' ? Number(selectedSubject.sid) : 0,
                         sid_Student: Number(student.sid),
                         description: trimmedDescription,
                         category: 'Note',
-                        voiceNote,
+                        noteType,
+                        voiceNote: voiceNote,
+                        voiceDuration: voiceUri ? Math.max(1, recordSeconds) : null,
                     })
 
                 )
@@ -862,9 +968,23 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     keyboardShouldPersistTaps="handled"
                 >
 
-                    <Text style={styles.heading}>
-                        Add New Diary
-                    </Text>
+                    <View style={styles.headerRow}>
+
+                        <TouchableOpacity
+                            style={styles.backButton}
+                            onPress={handleBack}
+                            disabled={submitting}
+                            activeOpacity={0.7}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        >
+                            <Text style={styles.backText}>←</Text>
+                        </TouchableOpacity>
+
+                        <Text style={styles.heading}>
+                            Add New Diary
+                        </Text>
+
+                    </View>
 
 
                     {/* HOMEWORK AND NOTE BUTTONS */}
@@ -919,6 +1039,74 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     </View>
 
 
+                    {/* NOTE CATEGORY: GENERAL VS SUBJECT-RELATED */}
+
+                    {category === 'Note' && (
+
+                        <View style={styles.section}>
+
+                            <Text style={styles.sectionTitle}>
+                                Note Category
+                            </Text>
+
+                            <View style={styles.noteTypeRow}>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.noteTypeButton,
+                                        noteType === 'general' &&
+                                        styles.noteTypeActive,
+                                    ]}
+                                    onPress={() => {
+                                        setNoteType('general');
+                                        setSelectedSubject(null);
+                                    }}
+                                    disabled={submitting}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.noteTypeText,
+                                            noteType === 'general' &&
+                                            styles.noteTypeTextActive,
+                                        ]}
+                                    >
+                                        General Note
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.noteTypeButton,
+                                        noteType === 'subject' &&
+                                        styles.noteTypeActive,
+                                    ]}
+                                    onPress={() => setNoteType('subject')}
+                                    disabled={submitting}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.noteTypeText,
+                                            noteType === 'subject' &&
+                                            styles.noteTypeTextActive,
+                                        ]}
+                                    >
+                                        Subject Related
+                                    </Text>
+                                </TouchableOpacity>
+
+                            </View>
+
+                            <Text style={styles.noteTypeHint}>
+                                {noteType === 'subject'
+                                    ? 'Visible to Parent, Teacher, and Tutor(s) who teach the selected subject.'
+                                    : 'Visible to Parent and Teacher only (hidden from tutors).'}
+                            </Text>
+
+                        </View>
+
+                    )}
+
+
                     {/* CLASS LIST */}
 
                     <SelectList
@@ -952,9 +1140,9 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     )}
 
 
-                    {/* SUBJECT LIST */}
+                    {/* SUBJECT LIST (required for Homework and Subject-Related Notes only) */}
 
-                    {selectedClass && (
+                    {selectedClass && needsSubject && (
 
                         <SelectList
                             label="Select Subject (One only)"
@@ -1160,11 +1348,34 @@ const styles = StyleSheet.create({
         paddingBottom: 30,
     },
 
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 18,
+    },
+
+    backButton: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: WHITE,
+        borderWidth: 1,
+        borderColor: GRAY_BORDER,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 12,
+    },
+
+    backText: {
+        fontSize: 20,
+        fontWeight: '700',
+        color: TEXT_DARK,
+    },
+
     heading: {
         fontSize: 22,
         fontWeight: 'bold',
         color: TEXT_DARK,
-        marginBottom: 18,
     },
 
     categoryContainer: {
@@ -1410,6 +1621,43 @@ const styles = StyleSheet.create({
         color: WHITE,
         fontWeight: '700',
         fontSize: 15,
+    },
+
+    noteTypeRow: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+
+    noteTypeButton: {
+        flex: 1,
+        borderWidth: 1.5,
+        borderColor: GRAY_BORDER,
+        backgroundColor: WHITE,
+        borderRadius: 10,
+        paddingVertical: 11,
+        alignItems: 'center',
+    },
+
+    noteTypeActive: {
+        backgroundColor: '#EDE9FE',
+        borderColor: '#7C3AED',
+    },
+
+    noteTypeText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: TEXT_MID,
+    },
+
+    noteTypeTextActive: {
+        color: '#6D28D9',
+        fontWeight: '700',
+    },
+
+    noteTypeHint: {
+        fontSize: 12,
+        color: TEXT_MID,
+        marginTop: 6,
     },
 
 });

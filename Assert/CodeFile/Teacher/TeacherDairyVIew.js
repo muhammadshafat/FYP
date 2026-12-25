@@ -13,8 +13,35 @@ import {
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Sound from 'react-native-nitro-sound';
 
-import { getTeacherDiaries } from '../../services/api';
+import API, { getTeacherDiaries } from '../../services/api';
+import NoteRemarksModal from '../NoteRemarksModal';
+
+const audioPlayer = Sound;
+
+const getVoicePath = (item) =>
+  item?.voiceNote || item?.VoiceNote || item?.voiceUrl || item?.VoiceUrl || null;
+
+const getVoiceDurationSeconds = (item) => {
+  const secs = Number(item?.voiceDuration ?? item?.VoiceDuration);
+  return Number.isFinite(secs) && secs > 0 ? secs : 0;
+};
+
+const getVoiceUrl = (voicePath) => {
+  if (!voicePath) return null;
+  const value = String(voicePath).trim();
+  if (/^https?:\/\//i.test(value)) return value;
+  const host = String(API.defaults.baseURL || '')
+    .replace(/\/api\/?$/i, '')
+    .replace(/\/$/, '');
+  return `${host}/${value.replace(/^\/+/, '')}`;
+};
+
+const formatVoiceTime = (secs) => {
+  const safe = Math.max(0, Math.floor(Number(secs) || 0));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+};
 
 const TeacherDiaryView = ({ navigation, route }) => {
 
@@ -26,7 +53,62 @@ const TeacherDiaryView = ({ navigation, route }) => {
   const [diaries, setDiaries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState('Diaries');
+  const [selectedNoteForRemarks, setSelectedNoteForRemarks] = useState(null);
+  const [playingDid, setPlayingDid] = useState(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  const stopPlayback = async () => {
+    audioPlayer.removePlayBackListener();
+    audioPlayer.removePlaybackEndListener();
+    try {
+      await audioPlayer.stopPlayer();
+    } catch {
+      // ignore if player wasn't running
+    }
+    setPlayingDid(null);
+    setIsPlaying(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      audioPlayer.removePlayBackListener();
+      audioPlayer.removePlaybackEndListener();
+      audioPlayer.stopPlayer().catch(() => {});
+    };
+  }, []);
+
+  const toggleVoicePlayback = async (item) => {
+    const voiceUrl = getVoiceUrl(getVoicePath(item));
+    if (!voiceUrl) return;
+    const diaryId = item.did ?? item.Did;
+    try {
+      if (playingDid === diaryId) {
+        if (isPlaying) {
+          await audioPlayer.pausePlayer();
+          setIsPlaying(false);
+        } else {
+          await audioPlayer.resumePlayer();
+          setIsPlaying(true);
+        }
+        return;
+      }
+      await stopPlayback();
+      setPlayingDid(diaryId);
+      audioPlayer.addPlayBackListener((event) => {
+        if (event.duration > 0 && event.currentPosition >= event.duration) {
+          stopPlayback();
+        }
+      });
+      audioPlayer.addPlaybackEndListener(() => {
+        stopPlayback();
+      });
+      await audioPlayer.startPlayer(voiceUrl);
+      setIsPlaying(true);
+    } catch {
+      await stopPlayback();
+      Alert.alert('Could not play voice note', 'Check your connection and try again.');
+    }
+  };
 
   // GO BACK TO TEACHER PANEL
   const handleGoBack = () => {
@@ -115,51 +197,112 @@ const TeacherDiaryView = ({ navigation, route }) => {
       : className;
   };
 
+  const handleRemarkAdded = (did) => {
+    setDiaries((prev) =>
+      prev.map((d) =>
+        Number(d.did ?? d.Did) === Number(did)
+          ? { ...d, remarkCount: Number(d.remarkCount ?? 0) + 1 }
+          : d
+      )
+    );
+  };
+
   // RENDER DIARY CARD
-  const renderDiary = ({ item }) => (
+  const renderDiary = ({ item }) => {
+    const isNote = String(item.category || '').toLowerCase() === 'note';
+    const noteType = String(item.noteType || 'general').toLowerCase();
+    const isSubjectNote = isNote && noteType === 'subject';
+    const remarkCount = Number(item.remarkCount ?? 0);
 
-    <View style={styles.card}>
+    return (
+      <View style={styles.card}>
 
-      <View style={styles.accent} />
+        <View style={[styles.accent, isNote && styles.accentNote]} />
 
-      <View style={styles.cardBody}>
+        <View style={styles.cardBody}>
 
-        <View style={styles.rowBetween}>
+          <View style={styles.rowBetween}>
 
-          <View style={styles.tagRow}>
+            <View style={styles.tagRow}>
 
-            {/* CLASS + SECTION */}
-            <Text style={styles.tagBlue}>
-              {getClassSection(item)}
-            </Text>
+              {/* CLASS + SECTION */}
+              <Text style={styles.tagBlue}>
+                {getClassSection(item)}
+              </Text>
 
-            {/* SUBJECT */}
-            <Text style={styles.tagGrey}>
-              {item.sname || 'Subject'}
+              {/* SUBJECT OR NOTE TYPE */}
+              <Text style={[styles.tagGrey, isSubjectNote && styles.tagSubject]}>
+                {isNote
+                  ? (isSubjectNote ? `Subject: ${item.sname || 'Subject'}` : 'General Note')
+                  : (item.sname || 'Subject')}
+              </Text>
+
+              {isNote && item.studentName ? (
+                <Text style={styles.tagStudent}>
+                  👤 {item.studentName}
+                </Text>
+              ) : null}
+
+            </View>
+
+            <Text style={styles.time}>
+              {formatTime(item.ddate)}
             </Text>
 
           </View>
 
-          <Text style={styles.time}>
-            {formatTime(item.ddate)}
+          {/* DESCRIPTION */}
+          <Text style={styles.desc}>
+            {item.description || (getVoicePath(item) ? '🎤 Voice note attached' : 'No description')}
           </Text>
+
+          {/* VOICE NOTE */}
+          {getVoicePath(item) ? (
+            <View style={styles.voiceRow}>
+              <TouchableOpacity
+                style={styles.voiceBtn}
+                onPress={() => toggleVoicePlayback(item)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.voiceBtnText}>
+                  {playingDid === (item.did ?? item.Did) && isPlaying
+                    ? '❚❚ Pause Voice'
+                    : '▶ Play Voice'}
+                </Text>
+              </TouchableOpacity>
+              <Text style={styles.voiceDuration}>
+                {getVoiceDurationSeconds(item) > 0
+                  ? formatVoiceTime(getVoiceDurationSeconds(item))
+                  : 'Audio'}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* CATEGORY & REMARKS */}
+          <View style={styles.footerRow}>
+            <Text style={styles.category}>
+              {isNote
+                ? (isSubjectNote ? 'Note • Parent & Subject Tutor' : 'Note • Parent & Teacher Only')
+                : (item.category || 'Diary')}
+            </Text>
+
+            {isNote ? (
+              <TouchableOpacity
+                style={styles.remarksBtn}
+                onPress={() => setSelectedNoteForRemarks(item)}
+              >
+                <Text style={styles.remarksBtnText}>
+                  💬 Remarks{remarkCount > 0 ? ` (${remarkCount})` : ''}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
 
         </View>
 
-        {/* DESCRIPTION */}
-        <Text style={styles.desc}>
-          {item.description || 'No description'}
-        </Text>
-
-        {/* CATEGORY */}
-        <Text style={styles.category}>
-          {item.category || 'Diary'}
-        </Text>
-
       </View>
-
-    </View>
-  );
+    );
+  };
 
   return (
 
@@ -225,38 +368,16 @@ const TeacherDiaryView = ({ navigation, route }) => {
 
       </View>
 
-      {/* BOTTOM NAVIGATION */}
-      <View style={styles.bottomNav}>
-
-        {['Home', 'Diaries', 'Students', 'Profile'].map((tab) => (
-
-          <TouchableOpacity
-            key={tab}
-            onPress={() => {
-
-              setActiveTab(tab);
-
-              if (tab === 'Home') {
-                handleGoBack();
-              }
-
-            }}
-          >
-
-            <Text
-              style={[
-                styles.navText,
-                activeTab === tab && styles.active,
-              ]}
-            >
-              {tab}
-            </Text>
-
-          </TouchableOpacity>
-
-        ))}
-
-      </View>
+      <NoteRemarksModal
+        visible={selectedNoteForRemarks !== null}
+        note={selectedNoteForRemarks}
+        onClose={() => setSelectedNoteForRemarks(null)}
+        canAdd
+        authorRole="teacher"
+        authorId={tid}
+        authorName={tname}
+        onRemarkAdded={handleRemarkAdded}
+      />
 
     </SafeAreaView>
   );
@@ -325,6 +446,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#1976D2',
   },
 
+  accentNote: {
+    backgroundColor: '#7C3AED',
+  },
+
   cardBody: {
     flex: 1,
     padding: 12,
@@ -363,6 +488,22 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
 
+  tagSubject: {
+    backgroundColor: '#EDE9FE',
+    color: '#6D28D9',
+    fontWeight: 'bold',
+  },
+
+  tagStudent: {
+    backgroundColor: '#DCFCE7',
+    color: '#166534',
+    padding: 6,
+    borderRadius: 10,
+    fontSize: 11,
+    fontWeight: '600',
+    overflow: 'hidden',
+  },
+
   time: {
     fontSize: 10,
     color: '#888',
@@ -374,33 +515,64 @@ const styles = StyleSheet.create({
     color: '#333',
   },
 
+  voiceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+
+  voiceBtn: {
+    backgroundColor: '#1976D2',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+
+  voiceBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
+  voiceDuration: {
+    fontSize: 12,
+    color: '#555555',
+    fontWeight: '600',
+  },
+
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+
   category: {
     color: '#1976D2',
     fontSize: 12,
     fontWeight: 'bold',
   },
 
+  remarksBtn: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+
+  remarksBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+
   emptyText: {
     textAlign: 'center',
     marginTop: 30,
     color: '#888',
-  },
-
-  bottomNav: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    padding: 15,
-    backgroundColor: '#fff',
-  },
-
-  navText: {
-    color: '#aaa',
-    fontSize: 13,
-  },
-
-  active: {
-    color: '#1976D2',
-    fontWeight: 'bold',
   },
 
 });
