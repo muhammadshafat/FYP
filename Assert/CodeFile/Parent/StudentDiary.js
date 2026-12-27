@@ -22,8 +22,9 @@ const getVoicePath = (item) =>
 
 const getVoiceDurationSeconds = (item) => {
     const raw = item?.voiceDuration ?? item?.VoiceDuration;
-    const secs = Number(raw);
-    return Number.isFinite(secs) && secs > 0 ? secs : 0;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return num >= 1000 ? Math.max(1, Math.round(num / 1000)) : Math.round(num);
 };
 
 const getVoiceUrl = (voicePath) => {
@@ -59,6 +60,10 @@ export default function StudentDiaryScreen({ navigation, route }) {
     const isTutorView = viewerRole === 'tutor';
     const tutorId = Number(route?.params?.tutorId || 0);
     const tutorName = route?.params?.tutorName || 'Tutor';
+    const assignedSubjects = Array.isArray(route?.params?.assignedSubjects)
+        ? route.params.assignedSubjects.map((s) => String(s || '').trim()).filter(Boolean)
+        : [];
+    const [selectedSubjectFilter, setSelectedSubjectFilter] = useState('all');
 
     // ==========================================
     // STATE
@@ -467,12 +472,13 @@ export default function StudentDiaryScreen({ navigation, route }) {
                 </Text>
 
                 <Text style={styles.emptyTitle}>
-                    No {activeTab}
+                    {isTutorView ? `No ${activeTab} Today` : `No ${activeTab}`}
                 </Text>
 
                 <Text style={styles.emptyText}>
-                    No {activeTab.toLowerCase()} records
-                    available for this student.
+                    {isTutorView
+                        ? `No ${activeTab.toLowerCase()} posted today for your assigned subject(s).`
+                        : `No ${activeTab.toLowerCase()} records available for this student.`}
                 </Text>
 
             </View>
@@ -502,7 +508,9 @@ export default function StudentDiaryScreen({ navigation, route }) {
                 </TouchableOpacity>
 
                 <Text style={styles.headerTitle}>
-                    {child?.sname ? `${child.sname}'s Diary` : 'Student Diary'}
+                    {isTutorView
+                        ? (child?.sname ? `${child.sname}'s Today's Diary` : "Today's Diary")
+                        : (child?.sname ? `${child.sname}'s Diary` : 'Student Diary')}
                 </Text>
 
                 <View style={styles.headerRight} />
@@ -574,6 +582,56 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
             </View>
 
+            {isTutorView && assignedSubjects.length > 0 ? (
+                <View style={styles.tutorSubjectBar}>
+                    {assignedSubjects.length > 1 ? (
+                        <TouchableOpacity
+                            style={[
+                                styles.tutorSubjectChip,
+                                selectedSubjectFilter === 'all' && styles.tutorSubjectChipActive,
+                            ]}
+                            onPress={() => setSelectedSubjectFilter('all')}
+                        >
+                            <Text
+                                style={[
+                                    styles.tutorSubjectChipText,
+                                    selectedSubjectFilter === 'all' && styles.tutorSubjectChipTextActive,
+                                ]}
+                            >
+                                All Assigned
+                            </Text>
+                        </TouchableOpacity>
+                    ) : null}
+                    {assignedSubjects.map((sub) => {
+                        const active =
+                            assignedSubjects.length === 1 || selectedSubjectFilter === sub;
+                        return (
+                            <TouchableOpacity
+                                key={sub}
+                                style={[
+                                    styles.tutorSubjectChip,
+                                    active && styles.tutorSubjectChipActive,
+                                ]}
+                                onPress={() =>
+                                    setSelectedSubjectFilter(
+                                        assignedSubjects.length === 1 ? 'all' : sub
+                                    )
+                                }
+                            >
+                                <Text
+                                    style={[
+                                        styles.tutorSubjectChipText,
+                                        active && styles.tutorSubjectChipTextActive,
+                                    ]}
+                                >
+                                    📘 {sub}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </View>
+            ) : null}
+
             {/* ==================================
                 LOADING
             ================================== */}
@@ -596,7 +654,16 @@ export default function StudentDiaryScreen({ navigation, route }) {
                 ================================== */
 
                 <FlatList
-                    data={diaryData}
+                    data={
+                        isTutorView && selectedSubjectFilter !== 'all'
+                            ? diaryData.filter(
+                                  (item) =>
+                                      String(item?.sname ?? item?.subjectName ?? '')
+                                          .trim()
+                                          .toLowerCase() === selectedSubjectFilter.toLowerCase()
+                              )
+                            : diaryData
+                    }
 
                     keyExtractor={(item, index) => {
 
@@ -1064,6 +1131,39 @@ const styles = StyleSheet.create({
 
     noteTypePillTextGeneral: {
         color: '#475569',
+    },
+
+    tutorSubjectBar: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 6,
+        paddingHorizontal: 16,
+        paddingBottom: 10,
+    },
+
+    tutorSubjectChip: {
+        backgroundColor: '#F1F5F9',
+        borderWidth: 1,
+        borderColor: '#CBD5E1',
+        borderRadius: 16,
+        paddingHorizontal: 11,
+        paddingVertical: 5,
+    },
+
+    tutorSubjectChipActive: {
+        backgroundColor: '#EFF6FF',
+        borderColor: '#2563EB',
+    },
+
+    tutorSubjectChipText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#475569',
+    },
+
+    tutorSubjectChipTextActive: {
+        color: '#1D4ED8',
+        fontWeight: '700',
     },
 
 });

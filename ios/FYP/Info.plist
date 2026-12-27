@@ -35,6 +35,8 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connect to the local Metro bundler and OnlineDiaryAPI server on your Wi-Fi network.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string></string>
     <key>RCTNewArchEnabled</key>

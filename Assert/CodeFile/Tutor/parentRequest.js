@@ -11,7 +11,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getParentRequests, updateTutorRequestStatus } from '../../services/api';
+import {
+  deleteParentRequest,
+  getParentRequests,
+  updateTutorRequestStatus,
+} from '../../services/api';
 import { formatSlotLabel } from '../../services/flexibleHours';
 
 const STATUS = {
@@ -19,6 +23,13 @@ const STATUS = {
   accepted: { bg: '#DCFCE7', fg: '#15803D', label: 'Accepted' },
   rejected: { bg: '#FEE2E2', fg: '#B91C1C', label: 'Declined' },
 };
+
+const FILTER_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'accepted', label: 'Accepted' },
+  { key: 'rejected', label: 'Declined' },
+];
 
 /* Normalizes backend status variants to pending / accepted / rejected. */
 const normalizeStatus = (value) => {
@@ -68,7 +79,6 @@ const mapRequest = (r) => {
 const groupByParent = (requests) => {
   const parents = new Map();
   requests.forEach((req) => {
-    // Prefer a real parent ID when the API provides one.
     const parentKey =
       req.parentId != null ? `id:${req.parentId}` : `${req.parentName}|${req.parentPhone}`;
     if (!parents.has(parentKey)) {
@@ -106,7 +116,7 @@ function StatusBadge({ status }) {
   );
 }
 
-function RequestRow({ request, busy, onDecide }) {
+function RequestRow({ request, busy, onDecide, onRemove }) {
   return (
     <View style={styles.requestRow}>
       <View style={styles.requestTop}>
@@ -146,11 +156,28 @@ function RequestRow({ request, busy, onDecide }) {
           )}
         </View>
       ) : null}
+
+      {request.status === 'accepted' ? (
+        <View style={styles.actions}>
+          {busy ? (
+            <ActivityIndicator color="#DC2626" />
+          ) : (
+            <TouchableOpacity
+              accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              style={[styles.actionButton, styles.rejectButton]}
+              onPress={() => onRemove(request)}
+            >
+              <Text style={styles.rejectText}>Remove Parent</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
 
-function ParentCard({ parent, expanded, onToggle, updatingId, onDecide }) {
+function ParentCard({ parent, expanded, onToggle, updatingId, onDecide, onRemove }) {
   const pendingCount = parent.students.reduce(
     (sum, s) => sum + s.requests.filter((r) => r.status === 'pending').length,
     0
@@ -194,6 +221,7 @@ function ParentCard({ parent, expanded, onToggle, updatingId, onDecide }) {
                   request={request}
                   busy={updatingId === request.id}
                   onDecide={onDecide}
+                  onRemove={onRemove}
                 />
               ))}
             </View>
@@ -209,6 +237,7 @@ export default function ParentRequests({ navigation, route }) {
   const tuid = Number(tutor.id ?? tutor.tuid ?? 0);
 
   const [requests, setRequests] = useState([]);
+  const [filter, setFilter] = useState('all');
   const [expandedId, setExpandedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -252,9 +281,13 @@ export default function ParentRequests({ navigation, route }) {
     setRefreshing(false);
   };
 
-  const parents = useMemo(() => groupByParent(requests), [requests]);
+  const filteredRequests = useMemo(() => {
+    if (filter === 'all') return requests;
+    return requests.filter((r) => r.status === filter);
+  }, [requests, filter]);
 
-  // Open the first parent once when data first arrives, so the user can still collapse it.
+  const parents = useMemo(() => groupByParent(filteredRequests), [filteredRequests]);
+
   useEffect(() => {
     if (!didAutoExpand.current && parents.length) {
       didAutoExpand.current = true;
@@ -270,14 +303,18 @@ export default function ParentRequests({ navigation, route }) {
     }
     setUpdatingId(request.id);
     try {
-      // Backend accepts: pending | approved | rejected
       const serverStatus = status === 'accepted' ? 'approved' : status;
       await updateTutorRequestStatus(numId, serverStatus);
       setRequests((current) =>
         current.map((r) => (r.id === request.id ? { ...r, status } : r))
       );
+      Alert.alert(
+        status === 'accepted' ? 'Request Accepted' : 'Request Declined',
+        status === 'accepted'
+          ? `${request.studentName}'s diary is now visible in your Tutor Dashboard.`
+          : `You declined the request from ${request.parentName}.`
+      );
     } catch (error) {
-      // BadRequest("...") returns a plain string body, not { message }.
       const data = error?.response?.data;
       const serverMessage = typeof data === 'string' ? data : data?.message;
       Alert.alert(
@@ -294,7 +331,7 @@ export default function ParentRequests({ navigation, route }) {
     Alert.alert(
       accepting ? 'Accept request' : 'Decline request',
       accepting
-        ? `Accept the request for ${request.studentName} from ${request.parentName}?`
+        ? `Accept the request for ${request.studentName} from ${request.parentName}? Their diary will become visible.`
         : `Decline the request from ${request.parentName}?`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -302,6 +339,39 @@ export default function ParentRequests({ navigation, route }) {
           text: accepting ? 'Accept' : 'Decline',
           style: accepting ? 'default' : 'destructive',
           onPress: () => applyDecision(request, status),
+        },
+      ]
+    );
+  };
+
+  const removeAccepted = (request) => {
+    const numId = Number(request.id);
+    if (!numId) return;
+    Alert.alert(
+      'Remove Accepted Parent',
+      `Remove ${request.parentName} (${request.studentName} — ${request.subject})? Their student diary will no longer be shown.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            setUpdatingId(request.id);
+            try {
+              await deleteParentRequest(numId);
+              setRequests((current) => current.filter((r) => r.id !== request.id));
+              Alert.alert('Removed', 'Parent request removed and diary access revoked.');
+            } catch (error) {
+              const data = error?.response?.data;
+              const serverMessage = typeof data === 'string' ? data : data?.message;
+              Alert.alert(
+                'Could not remove',
+                serverMessage || 'Please try again when connected to the server.'
+              );
+            } finally {
+              setUpdatingId(null);
+            }
+          },
         },
       ]
     );
@@ -323,6 +393,27 @@ export default function ParentRequests({ navigation, route }) {
         <View style={styles.headerSpacer} />
       </View>
 
+      <View style={styles.filterRow}>
+        {FILTER_TABS.map((t) => {
+          const count =
+            t.key === 'all'
+              ? requests.length
+              : requests.filter((r) => r.status === t.key).length;
+          const active = filter === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={[styles.filterTab, active && styles.filterTabActive]}
+              onPress={() => setFilter(t.key)}
+            >
+              <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>
+                {t.label} ({count})
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
       {loading ? (
         <View style={styles.loadingRow}>
           <ActivityIndicator color="#2563EB" />
@@ -331,16 +422,18 @@ export default function ParentRequests({ navigation, route }) {
       ) : (
         <FlatList
           data={parents}
-          extraData={{ expandedId, updatingId }}
+          extraData={{ expandedId, updatingId, filter }}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.content}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ListHeaderComponent={
             <Text style={styles.intro}>
-              Tap a parent to see their students and the requests for each student.
+              Accept a request to view the student's diary, reject pending ones, or remove accepted parents.
             </Text>
           }
-          ListEmptyComponent={<Text style={styles.helperText}>No parent requests yet.</Text>}
+          ListEmptyComponent={
+            <Text style={styles.helperText}>No {filter === 'all' ? '' : `${filter} `}parent requests found.</Text>
+          }
           renderItem={({ item }) => (
             <ParentCard
               parent={item}
@@ -348,6 +441,7 @@ export default function ParentRequests({ navigation, route }) {
               onToggle={() => setExpandedId((cur) => (cur === item.id ? null : item.id))}
               updatingId={updatingId}
               onDecide={decide}
+              onRemove={removeAccepted}
             />
           )}
         />
@@ -372,6 +466,25 @@ const styles = StyleSheet.create({
   backButtonText: { color: '#2563EB', fontSize: 34, lineHeight: 38 },
   title: { flex: 1, color: '#0F172A', fontSize: 17, fontWeight: '700', textAlign: 'center' },
   headerSpacer: { width: 40 },
+  filterRow: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  filterTab: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  filterTabActive: { backgroundColor: '#2563EB' },
+  filterTabText: { color: '#475569', fontSize: 11.5, fontWeight: '700' },
+  filterTabTextActive: { color: '#FFFFFF' },
   content: { padding: 18, paddingBottom: 28 },
   intro: { color: '#64748B', fontSize: 14, lineHeight: 20, marginBottom: 16 },
   loadingRow: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 18 },

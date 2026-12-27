@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 // Change the host if you test on a device:
+//   iOS Simulator    -> http://localhost:5294/api
 //   Android emulator -> http://10.0.2.2:5294/api
 //   Real phone       -> http://YOUR_PC_IP:5294/api
 const API = axios.create({
@@ -15,7 +16,6 @@ export const loginPrincipal = (data) => API.post('/auth/principal-login', data);
 export const loginTeacher = (data) => API.post('/auth/teacher-login', data);
 export const loginParent = (data) => API.post('/auth/parent-login', data);
 export const loginTutor = (data) => API.post('/auth/tutor-login', data);
-
 
 // 🔹 GET teacher classes
 export const getTeacherClasses = (tid) =>
@@ -50,6 +50,7 @@ export const getNoteRemarks = (did) =>
   API.get(`/UpdateDiary/notes/${did}/remarks`);
 export const addNoteRemark = (did, data) =>
   API.post(`/UpdateDiary/notes/${did}/remarks`, data);
+
 // 🔹 GET all classes (for the dropdown)
 export const getAllClasses = () => API.get('/Class');
 
@@ -72,7 +73,7 @@ export const overwriteSubjectTeacher = (data) =>
   API.put('/Teaches/assign-overwrite', data);
 export const deleteTeaches = (id) => API.delete(`/Teaches/${id}`);
 
-export const addTeacher=(data)=>API.post('/Teacher',data);
+export const addTeacher = (data) => API.post('/Teacher', data);
 export const updateTeacher = (data) => API.put('/Teacher', data);
 export const deleteTeacher = (id) => API.delete(`/Teacher/${id}`);
 
@@ -102,13 +103,13 @@ export const updateClassTeachers = (items) =>
 export const getAllSubjects = () => API.get('/Subject');
 export const updateSubject = (data) => API.put('/Subject', data);
 
-export const addParent=(data)=>API.post('/Parent',data);
+export const addParent = (data) => API.post('/Parent', data);
 export const getAllParents = () => API.get('/Parent');
 export const updateParent = (data) => API.put('/Parent', data);
 export const deleteParent = (id) =>
   API.delete(`/Parent/${encodeURIComponent(String(id))}`);
 
-export const addtutor=(data)=>API.post('/Tutor',data);
+export const addtutor = (data) => API.post('/Tutor', data);
 export const addTeacherAsTutor = (tid) => API.post(`/Tutor/from-teacher/${tid}`);
 export const updateTutor = (id, data) => API.put(`/Tutor/${id}`, data);
 export const deleteTutor = (id) => API.delete(`/Tutor/${id}`);
@@ -123,7 +124,6 @@ export const saveTutorFlexibleHours = (tuid, slots) =>
 
 export const sendTutorRequest = (data) => API.post('/TutorRequest', data);
 export const getTutorRequests = (tuid) => API.get(`/TutorRequest/tutor/${tuid}`);
-
 export const getParentTutorRequests = (pid) => API.get(`/TutorRequest/parent/${pid}`);
 
 export const updateSchoolTutorRequestStatus = (id, status) =>
@@ -134,44 +134,36 @@ export const getTutorRequestSchools = () => API.get('/principal');
 export const getTutorRequestClasses = (schoolId) =>
   API.get(`Class/school/${schoolId}`);
 export const getTutorRequestSubjects = (classId) =>
- API.get(`/Subject/Class/${classId}`);
+  API.get(`/Subject/Class/${classId}`);
 export const submitTutorCourseRequest = (data) =>
   API.post('/Tutor_school_request', data);
 
 export const getTutorCourseRequests = () => API.get('/TutorCourseRequest');
-
 export const getTutorCourseRequest = (requestId) =>
   API.get(`/TutorCourseRequest/${requestId}`);
-
 export const getTutorCourseRequestsByTutor = (tutorId) =>
   API.get(`/TutorCourseRequest/tutor/${tutorId}`);
-
 export const updateTutorCourseRequest = (requestId, data) =>
   API.put(`/TutorCourseRequest/${requestId}`, data);
-
 export const deleteTutorCourseRequest = (requestId) =>
   API.delete(`/TutorCourseRequest/${requestId}`);
 
 export const getTeachersByClass = (id) => API.get(`/Teaches/class/${id}`);
+export const GetsubjectByteacher = (cid, tid) => API.get(`/teaches/subject/${cid}/${tid}`);
 
-export const GetsubjectByteacher = (cid,tid) => API.get(`/teaches/subject/${cid}/${tid}`);
-
-export const  registerPrincipal =(data) => API.post('/Principal', data);
+export const registerPrincipal = (data) => API.post('/Principal', data);
 
 export const getSchoolTutorRequests = (schoolId, status) =>
   API.get(`/Tutor_school_request/school/${schoolId}/${status}`);
 export const getTutorSchoolRequestsByTutor = (tutorId) =>
   API.get(`/Tutor_school_request/tutor/${tutorId}`);
- 
+
 export const getEntities = (path) => API.get(`/${path}`);
- 
 export const updateEntity = (path, id, data) => API.put(`/${path}/${id}`, data);
- 
 export const deleteEntity = (path, id) => API.delete(`/${path}/${id}`);
 
 export const parentgetTutorsByClass = (cid, sid) =>
   API.get(`/Tutor_school_request/tutor-requests/${cid}/${sid}`);
-
 
 export const bookedschedules = (tuid) =>
   API.get(`/Parent_tutor_request/booked-schedules/${tuid}`);
@@ -182,15 +174,21 @@ export const getParentRequests = (tuid) =>
   API.get(`/Parent_tutor_request/${tuid}`);
 
 export const updateTutorRequestStatus = (id, status) =>
-API.put(`/Parent_tutor_request/update-status/${id}/${status}`);
+  API.put(`/Parent_tutor_request/update-status/${id}/${status}`);
+
+export const deleteParentRequest = (id) =>
+  API.delete(`/Parent_tutor_request/${id}`);
 
 export const getTutorStudents = (tuid) =>
   API.get(`/Tutor/${tuid}/students`);
 
+export const removeTutorStudent = (tuid, sid) =>
+  API.delete(`/Tutor/${tuid}/students/${sid}`);
+
 export const getStudentDiarybyTutor = (tuid) =>
   API.get(`/UpdateDiary/tutor-view-diary/${tuid}`);
 
-export const principalsubmitTutorCourse= (data) =>
+export const principalsubmitTutorCourse = (data) =>
   API.post('/Tutor_school_request', data);
 
 export const submitTutorCourse = (data) =>
@@ -237,52 +235,51 @@ export const deleteComplaint = (cid) =>
 
 // 🔹 Upload voice note using native fetch() so React Native sets the multipart boundary properly
 export const uploadVoice = async (uri) => {
-    const rawUri = String(uri || '').trim();
-    let fileUri = rawUri.replace(/^file:\/{4,}/i, 'file:///');
-    if (fileUri.startsWith('/')) {
-        fileUri = `file://${fileUri}`;
-    }
+  const rawUri = String(uri || '').trim();
+  let fileUri = rawUri.replace(/^file:\/{4,}/i, 'file:///');
+  if (fileUri.startsWith('/')) {
+    fileUri = `file://${fileUri}`;
+  }
 
-    const extMatch = fileUri.match(/\.(m4a|mp4|aac)(?:$|\?)/i);
-    const ext = extMatch ? extMatch[1].toLowerCase() : 'm4a';
-    const mimeType = ext === 'aac' ? 'audio/aac' : 'audio/mp4';
+  const extMatch = fileUri.match(/\.(m4a|mp4|aac)(?:$|\?)/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'm4a';
+  const mimeType = ext === 'aac' ? 'audio/aac' : 'audio/mp4';
 
-    const formData = new FormData();
-    formData.append('audio', {
-        uri: fileUri,
-        name: `voice_${Date.now()}.${ext}`,
-        type: mimeType,
-    });
+  const formData = new FormData();
+  formData.append('audio', {
+    uri: fileUri,
+    name: `voice_${Date.now()}.${ext}`,
+    type: mimeType,
+  });
 
-    const baseUrl = String(API.defaults.baseURL || '').replace(/\/+$/, '');
-    const response = await fetch(`${baseUrl}/Diary/upload-voice`, {
-        method: 'POST',
-        body: formData,
-        headers: {
-            Accept: 'application/json',
-        },
-    });
+  const baseUrl = String(API.defaults.baseURL || '').replace(/\/+$/, '');
+  const response = await fetch(`${baseUrl}/Diary/upload-voice`, {
+    method: 'POST',
+    body: formData,
+    headers: {
+      Accept: 'application/json',
+    },
+  });
 
-    const rawText = await response.text();
-    let parsed = null;
-    try {
-        parsed = rawText ? JSON.parse(rawText) : null;
-    } catch {
-        parsed = rawText;
-    }
+  const rawText = await response.text();
+  let parsed = null;
+  try {
+    parsed = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    parsed = rawText;
+  }
 
-    if (!response.ok) {
-        const err = new Error(
-            (parsed && parsed.message) ||
-            (typeof parsed === 'string' && parsed) ||
-            `Upload failed (${response.status})`
-        );
-        err.response = { status: response.status, data: parsed };
-        throw err;
-    }
+  if (!response.ok) {
+    const err = new Error(
+      (parsed && parsed.message) ||
+        (typeof parsed === 'string' && parsed) ||
+        `Upload failed (${response.status})`
+    );
+    err.response = { status: response.status, data: parsed };
+    throw err;
+  }
 
-    return { data: parsed };
+  return { data: parsed };
 };
-
 
 export default API;

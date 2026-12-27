@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,11 +16,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import {
+import Sound from 'react-native-nitro-sound';
+import API, {
   getStudentDiarybyTutor,
   getParentRequests,
   updateTutorRequestStatus,
+  deleteParentRequest,
   getTutorStudents,
+  removeTutorStudent,
   getTutorFlexibleHours,
   saveTutorFlexibleHours,
 } from '../../services/api';
@@ -56,6 +59,32 @@ const getErrorMessage = (err, fallback) => {
   return (typeof d === 'string' ? d : d?.message) || fallback;
 };
 
+const audioPlayer = Sound;
+
+const getVoicePath = (item) =>
+  item?.VoiceNote || item?.voiceNote || item?.VoiceUrl || item?.voiceUrl || null;
+
+const getVoiceDurationSeconds = (item) => {
+  const raw = Number(item?.VoiceDuration ?? item?.voiceDuration);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return raw >= 1000 ? Math.max(1, Math.round(raw / 1000)) : Math.round(raw);
+};
+
+const getVoiceUrl = (voicePath) => {
+  if (!voicePath) return null;
+  const value = String(voicePath).trim();
+  if (/^https?:\/\//i.test(value)) return value;
+  const host = String(API.defaults.baseURL || '')
+    .replace(/\/api\/?$/i, '')
+    .replace(/\/$/, '');
+  return `${host}/${value.replace(/^\/+/, '')}`;
+};
+
+const formatVoiceTime = (secs) => {
+  const safe = Math.max(0, Math.floor(Number(secs) || 0));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+};
+
 export default function TutorDashboard({ navigation, route }) {
   // Tutor data passed via navigation params
   const tutor = route?.params?.tutor || {};
@@ -81,14 +110,99 @@ export default function TutorDashboard({ navigation, route }) {
   const [diaryModalVisible, setDiaryModalVisible] = useState(false);
   const [selectedStudentForDiary, setSelectedStudentForDiary] = useState(null);
   const [diaryCategory, setDiaryCategory] = useState('Homework'); // Homework | Note
+  const [selectedDiarySubject, setSelectedDiarySubject] = useState('all');
   const [diaryEntries, setDiaryEntries] = useState([]);
   const [loadingDiary, setLoadingDiary] = useState(false);
   const [selectedNoteForRemarks, setSelectedNoteForRemarks] = useState(null);
+
+  // ── Voice Note Playback State (Quick Diary Modal) ───
+  const [playingDid, setPlayingDid] = useState(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playPosition, setPlayPosition] = useState(0);
+  const [playDuration, setPlayDuration] = useState(0);
+  const audioStartedRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const stopVoicePlayback = useCallback(async () => {
+    audioPlayer.removePlayBackListener();
+    audioPlayer.removePlaybackEndListener();
+    if (audioStartedRef.current) {
+      audioStartedRef.current = false;
+      try {
+        await audioPlayer.stopPlayer();
+      } catch {
+        // ignore if player was already stopped
+      }
+    }
+    if (mountedRef.current) {
+      setPlayingDid(null);
+      setIsPlaying(false);
+      setPlayPosition(0);
+      setPlayDuration(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      audioPlayer.removePlayBackListener();
+      audioPlayer.removePlaybackEndListener();
+      if (audioStartedRef.current) {
+        audioStartedRef.current = false;
+        audioPlayer.stopPlayer().catch(() => {});
+      }
+    };
+  }, []);
+
+  const toggleVoicePlayback = async (item) => {
+    const voiceUrl = getVoiceUrl(getVoicePath(item));
+    if (!voiceUrl) return;
+    const diaryId = item.Did ?? item.did;
+
+    try {
+      if (playingDid === diaryId && audioStartedRef.current) {
+        if (isPlaying) {
+          await audioPlayer.pausePlayer();
+          setIsPlaying(false);
+        } else {
+          await audioPlayer.resumePlayer();
+          setIsPlaying(true);
+        }
+        return;
+      }
+
+      await stopVoicePlayback();
+      setPlayingDid(diaryId);
+
+      audioPlayer.addPlayBackListener((event) => {
+        if (!mountedRef.current) return;
+        setPlayPosition(event.currentPosition || 0);
+        setPlayDuration(event.duration || 0);
+        if (event.duration > 0 && event.currentPosition >= event.duration) {
+          stopVoicePlayback();
+        }
+      });
+
+      audioPlayer.addPlaybackEndListener(() => {
+        stopVoicePlayback();
+      });
+
+      await audioPlayer.startPlayer(voiceUrl);
+      audioStartedRef.current = true;
+      setIsPlaying(true);
+    } catch (err) {
+      console.log('Tutor voice playback error:', err?.message || err);
+      await stopVoicePlayback();
+      Alert.alert('Could not play voice note', 'Check your connection and try again.');
+    }
+  };
 
   // ── Flexible Hours State ─────────────────────────────
   const [flexibleHours, setFlexibleHours] = useState([]);
   const [hoursModalVisible, setHoursModalVisible] = useState(false);
   const [draftSlots, setDraftSlots] = useState([]);
+  const [loadingHours, setLoadingHours] = useState(false);
   const [savingHours, setSavingHours] = useState(false);
   const [customStartTime, setCustomStartTime] = useState('15:00:00');
   const [customEndTime, setCustomEndTime] = useState('16:00:00');
@@ -191,6 +305,15 @@ export default function TutorDashboard({ navigation, route }) {
               parentPhone: r.parentPhone || '',
               acceptedRequests: 1,
             });
+          } else if (r.subject) {
+            const existing = byId.get(key);
+            const parts = String(existing.subjectName || '')
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean);
+            if (!parts.some((p) => p.toLowerCase() === r.subject.toLowerCase())) {
+              existing.subjectName = [...parts, r.subject].join(', ');
+            }
           }
         });
       const tutorStudents = Array.from(byId.values());
@@ -205,10 +328,24 @@ export default function TutorDashboard({ navigation, route }) {
     }
   }, [tutorId]);
 
-  const openFlexibleHoursModal = () => {
+  const openFlexibleHoursModal = async () => {
     setDraftSlots(flexibleHours);
     setTimePickerTarget(null);
     setHoursModalVisible(true);
+
+    if (tutorId > 0) {
+      setLoadingHours(true);
+      try {
+        const res = await getTutorFlexibleHours(tutorId);
+        const latest = normalizeFlexibleHoursList(res?.data);
+        setFlexibleHours(latest);
+        setDraftSlots(latest);
+      } catch (err) {
+        console.log('Refresh flexible hours error:', err?.response?.data || err?.message);
+      } finally {
+        setLoadingHours(false);
+      }
+    }
   };
 
   const toggleDraftSlot = (slot) => {
@@ -433,9 +570,74 @@ export default function TutorDashboard({ navigation, route }) {
     }
   };
 
+  const handleRemoveAcceptedRequest = (req) => {
+    const numId = Number(req.id);
+    if (!numId || Number.isNaN(numId)) {
+      Alert.alert('Error', 'This request has no valid server ID.');
+      return;
+    }
+    Alert.alert(
+      'Remove Accepted Parent',
+      `Remove ${req.parentName} (${req.studentName} — ${req.subject})? Their student diary will no longer be shown.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteParentRequest(numId);
+              setRequests((prev) => prev.filter((r) => r.id !== req.id));
+              await loadData();
+              Alert.alert('Removed', 'Parent removed and diary access revoked.');
+            } catch (err) {
+              Alert.alert(
+                'Could not remove',
+                getErrorMessage(err, 'Please try again when connected to the server.')
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleRemoveStudent = (student) => {
+    const sid = Number(student?.sid);
+    if (!tutorId || !sid) return;
+    Alert.alert(
+      'Remove Accepted Student',
+      `Remove ${student.sname}${student.parentName ? ` (Parent: ${student.parentName})` : ''} from your students? Their diary will no longer be shown.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await removeTutorStudent(tutorId, sid);
+              setStudents((prev) => prev.filter((s) => Number(s.sid) !== sid));
+              await loadData();
+              Alert.alert('Removed', `${student.sname} has been removed from your list.`);
+            } catch (err) {
+              Alert.alert(
+                'Could not remove',
+                getErrorMessage(err, 'Please try again when connected to the server.')
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
   // ── Open Student Diary ──────────────────────────────
   const openStudentDiaryScreen = (student) => {
-    // Pass tutor role so StudentDiary filters out general notes and allows tutor remarks
+    // Pass tutor role + assigned subjects so StudentDiary shows only subjects assigned to this tutor
+    const assignedSubjects = String(student.subjectName || student.subject || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     navigation.navigate('studentdiary', {
       child: {
         sid: student.sid || student.studentId,
@@ -446,6 +648,7 @@ export default function TutorDashboard({ navigation, route }) {
       viewerRole: 'tutor',
       tutorId,
       tutorName,
+      assignedSubjects,
     });
   };
 
@@ -453,6 +656,7 @@ export default function TutorDashboard({ navigation, route }) {
   const openDiaryQuickView = (student) => {
     setSelectedStudentForDiary(student);
     setDiaryCategory('Homework');
+    setSelectedDiarySubject('all');
     setDiaryEntries([]); // avoid flashing the previous student's entries
     setDiaryModalVisible(true);
     fetchDiaryForStudent(student, 'Homework');
@@ -502,11 +706,29 @@ export default function TutorDashboard({ navigation, route }) {
   };
 
   const handleDiaryCategoryChange = (category) => {
+    stopVoicePlayback();
     setDiaryCategory(category);
     if (selectedStudentForDiary) {
       fetchDiaryForStudent(selectedStudentForDiary, category);
     }
   };
+
+  const assignedDiarySubjects = useMemo(() => {
+    const raw = selectedStudentForDiary?.subjectName || selectedStudentForDiary?.subject || '';
+    return String(raw)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }, [selectedStudentForDiary]);
+
+  const visibleDiaryEntries = useMemo(() => {
+    if (selectedDiarySubject === 'all') return diaryEntries;
+    const wanted = selectedDiarySubject.toLowerCase();
+    return diaryEntries.filter((e) => {
+      const sname = String(e.SubjectName ?? e.subjectName ?? '').trim().toLowerCase();
+      return sname === wanted;
+    });
+  }, [diaryEntries, selectedDiarySubject]);
 
   // ── Logout ──────────────────────────────────────────
   const handleLogout = () => {
@@ -633,7 +855,7 @@ export default function TutorDashboard({ navigation, route }) {
                 activeOpacity={0.8}
               >
                 <Text style={styles.btnDiaryDirectText}>
-                  📖 View {item.studentName.split(' ')[0]}'s Diary
+                  📖 View Diary
                 </Text>
               </TouchableOpacity>
 
@@ -647,7 +869,15 @@ export default function TutorDashboard({ navigation, route }) {
                 }
                 activeOpacity={0.8}
               >
-                <Text style={styles.btnContactText}>📞 Call Parent</Text>
+                <Text style={styles.btnContactText}>📞 Contact</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.btn, styles.btnReject]}
+                onPress={() => handleRemoveAcceptedRequest(item)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.btnRejectText}>Remove</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -671,12 +901,12 @@ export default function TutorDashboard({ navigation, route }) {
   // ── Render Student Card ─────────────────────────────
   const renderStudentItem = ({ item }) => {
     return (
-      <TouchableOpacity
-        style={styles.studentCard}
-        onPress={() => openDiaryQuickView(item)}
-        activeOpacity={0.7}
-      >
-        <View style={styles.studentCardLeft}>
+      <View style={styles.studentCard}>
+        <TouchableOpacity
+          style={styles.studentCardLeft}
+          onPress={() => openDiaryQuickView(item)}
+          activeOpacity={0.7}
+        >
           <View style={styles.studentAvatar}>
             <Text style={styles.studentAvatarText}>
               {item.sname?.charAt(0)?.toUpperCase() || 'S'}
@@ -698,16 +928,26 @@ export default function TutorDashboard({ navigation, route }) {
               </Text>
             ) : null}
           </View>
-        </View>
+        </TouchableOpacity>
 
-        {/* Right Arrow / Diary Action */}
+        {/* Diary & Remove Actions */}
         <View style={styles.studentCardRight}>
-          <View style={styles.viewDiaryButton}>
-            <Text style={styles.viewDiaryButtonText}>View Diary 📓</Text>
-          </View>
-          <Text style={styles.cardArrow}>›</Text>
+          <TouchableOpacity
+            style={styles.viewDiaryButton}
+            onPress={() => openDiaryQuickView(item)}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.viewDiaryButtonText}>Diary 📓</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.removeStudentBtn}
+            onPress={() => handleRemoveStudent(item)}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.removeStudentBtnText}>Remove</Text>
+          </TouchableOpacity>
         </View>
-      </TouchableOpacity>
+      </View>
     );
   };
 
@@ -855,7 +1095,10 @@ export default function TutorDashboard({ navigation, route }) {
             styles.segmentBtn,
             activeTab === 'students' && styles.segmentBtnActive,
           ]}
-          onPress={() => setActiveTab('students')}
+          onPress={() => {
+            setActiveTab('students');
+            loadData();
+          }}
           activeOpacity={0.8}
         >
           <Text
@@ -1029,27 +1272,89 @@ export default function TutorDashboard({ navigation, route }) {
         visible={diaryModalVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => setDiaryModalVisible(false)}
+        onRequestClose={() => {
+          stopVoicePlayback();
+          setDiaryModalVisible(false);
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContainer}>
             {/* Modal Header */}
             <View style={styles.modalHeader}>
-              <View>
+              <View style={styles.flexOne}>
                 <Text style={styles.modalTitle}>
-                  📖 {selectedStudentForDiary?.sname || selectedStudentForDiary?.studentName}'s Diary
+                  📖 {selectedStudentForDiary?.sname || selectedStudentForDiary?.studentName}'s Today's Diary
                 </Text>
                 <Text style={styles.modalSubtitle}>
-                  {selectedStudentForDiary?.className || 'Student Diary Details'}
+                  {[
+                    selectedStudentForDiary?.className || 'Student Diary Details',
+                    assignedDiarySubjects.length > 0
+                      ? `Assigned: ${assignedDiarySubjects.join(', ')}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
                 </Text>
               </View>
               <TouchableOpacity
-                onPress={() => setDiaryModalVisible(false)}
+                onPress={() => {
+                  stopVoicePlayback();
+                  setDiaryModalVisible(false);
+                }}
                 style={styles.modalCloseBtn}
               >
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
             </View>
+
+            {/* Assigned Subject Filter Chips */}
+            {assignedDiarySubjects.length > 0 ? (
+              <View style={styles.diarySubjectFilterRow}>
+                {assignedDiarySubjects.length > 1 ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.diarySubjectChip,
+                      selectedDiarySubject === 'all' && styles.diarySubjectChipActive,
+                    ]}
+                    onPress={() => setSelectedDiarySubject('all')}
+                  >
+                    <Text
+                      style={[
+                        styles.diarySubjectChipText,
+                        selectedDiarySubject === 'all' && styles.diarySubjectChipTextActive,
+                      ]}
+                    >
+                      All Assigned
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                {assignedDiarySubjects.map((sub) => {
+                  const active =
+                    assignedDiarySubjects.length === 1 || selectedDiarySubject === sub;
+                  return (
+                    <TouchableOpacity
+                      key={sub}
+                      style={[
+                        styles.diarySubjectChip,
+                        active && styles.diarySubjectChipActive,
+                      ]}
+                      onPress={() =>
+                        setSelectedDiarySubject(assignedDiarySubjects.length === 1 ? 'all' : sub)
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.diarySubjectChipText,
+                          active && styles.diarySubjectChipTextActive,
+                        ]}
+                      >
+                        📘 {sub}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
 
             {/* Category Tabs: Homework / Note */}
             <View style={styles.modalTabs}>
@@ -1094,12 +1399,14 @@ export default function TutorDashboard({ navigation, route }) {
                 <ActivityIndicator size="small" color="#2563EB" />
                 <Text style={styles.loadingText}>Fetching diary entries...</Text>
               </View>
-            ) : diaryEntries.length === 0 ? (
+            ) : visibleDiaryEntries.length === 0 ? (
               <View style={styles.modalEmpty}>
                 <Text style={styles.modalEmptyIcon}>📝</Text>
-                <Text style={styles.modalEmptyTitle}>No {diaryCategory} Found</Text>
+                <Text style={styles.modalEmptyTitle}>No {diaryCategory} Today</Text>
                 <Text style={styles.modalEmptyText}>
-                  No active {diaryCategory.toLowerCase()} records found for this student.
+                  {selectedDiarySubject !== 'all'
+                    ? `No ${diaryCategory.toLowerCase()} posted today for ${selectedDiarySubject}.`
+                    : `No ${diaryCategory.toLowerCase()} posted today for your assigned subject(s).`}
                 </Text>
               </View>
             ) : (
@@ -1107,7 +1414,7 @@ export default function TutorDashboard({ navigation, route }) {
                 style={styles.modalScroll}
                 contentContainerStyle={{ paddingBottom: 16 }}
               >
-                {diaryEntries.map((item, idx) => {
+                {visibleDiaryEntries.map((item, idx) => {
                   const ddate = item.DDate ?? item.ddate;
                   const parsed = ddate ? new Date(ddate) : null;
                   const classLine = [
@@ -1116,12 +1423,19 @@ export default function TutorDashboard({ navigation, route }) {
                   ]
                     .filter(Boolean)
                     .join(' - ');
+                  const diaryId = item.Did ?? item.did;
                   const teacherName = item.TeacherName ?? item.teacherName ?? '';
                   const descText = String(item.Description ?? item.description ?? '').trim();
-                  const hasVoice = Boolean(item.VoiceNote ?? item.voiceNote);
+                  const hasVoice = Boolean(getVoicePath(item));
+                  const isThisPlaying = playingDid === diaryId;
+                  const totalSecs =
+                    isThisPlaying && playDuration > 0
+                      ? Math.round(playDuration / 1000)
+                      : getVoiceDurationSeconds(item);
+                  const currentSecs = isThisPlaying ? Math.round(playPosition / 1000) : 0;
                   const metaLine = [teacherName, classLine].filter(Boolean).join(' • ');
                   return (
-                    <View key={item.Did ?? item.did ?? idx} style={styles.diaryCard}>
+                    <View key={diaryId ?? idx} style={styles.diaryCard}>
                       <View style={styles.diaryCardHeader}>
                         <Text style={styles.diarySubject}>
                           {item.SubjectName ?? item.subjectName ?? 'Subject'}
@@ -1130,11 +1444,44 @@ export default function TutorDashboard({ navigation, route }) {
                           <Text style={styles.diaryDate}>{parsed.toLocaleDateString()}</Text>
                         ) : null}
                       </View>
-                      <Text style={styles.diaryDesc}>
-                        {descText || (hasVoice ? '🎤 Voice note attached' : 'No description')}
-                      </Text>
-                      {descText && hasVoice ? (
-                        <Text style={styles.diaryTeacher}>🎤 Includes voice note (open full diary to play)</Text>
+                      {descText ? (
+                        <Text style={styles.diaryDesc}>{descText}</Text>
+                      ) : !hasVoice ? (
+                        <Text style={styles.diaryDesc}>No description</Text>
+                      ) : null}
+                      {hasVoice ? (
+                        <View style={styles.voiceBox}>
+                          <TouchableOpacity
+                            style={[
+                              styles.voicePlayBtn,
+                              isThisPlaying && isPlaying && styles.voicePlayBtnActive,
+                            ]}
+                            onPress={() => toggleVoicePlayback(item)}
+                          >
+                            <Text style={styles.voicePlayBtnText}>
+                              {isThisPlaying && isPlaying
+                                ? '⏸ Pause'
+                                : isThisPlaying
+                                  ? '▶ Resume'
+                                  : '▶ Listen Voice'}
+                            </Text>
+                          </TouchableOpacity>
+                          <Text style={styles.voiceTimerText}>
+                            {isThisPlaying
+                              ? `${formatVoiceTime(currentSecs)} / ${formatVoiceTime(totalSecs)}`
+                              : totalSecs > 0
+                                ? `🎤 ${formatVoiceTime(totalSecs)}`
+                                : '🎤 Voice note'}
+                          </Text>
+                          {isThisPlaying ? (
+                            <TouchableOpacity
+                              style={styles.voiceStopBtn}
+                              onPress={stopVoicePlayback}
+                            >
+                              <Text style={styles.voiceStopBtnText}>■</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
                       ) : null}
                       {metaLine ? <Text style={styles.diaryTeacher}>{metaLine}</Text> : null}
                       {diaryCategory === 'Note' ? (
@@ -1160,6 +1507,7 @@ export default function TutorDashboard({ navigation, route }) {
             <TouchableOpacity
               style={styles.modalFullBtn}
               onPress={() => {
+                stopVoicePlayback();
                 setDiaryModalVisible(false);
                 if (selectedStudentForDiary) {
                   openStudentDiaryScreen(selectedStudentForDiary);
@@ -1221,10 +1569,24 @@ export default function TutorDashboard({ navigation, route }) {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
+              {loadingHours ? (
+                <ActivityIndicator size="small" color="#2563EB" style={styles.flexHoursLoader} />
+              ) : null}
+
               {/* Selected Slots Summary */}
-              <Text style={styles.flexSectionLabel}>
-                Selected Flexible Hours ({draftSlots.length})
-              </Text>
+              <View style={styles.flexSectionHeaderRow}>
+                <Text style={styles.flexSectionLabel}>
+                  Selected Flexible Hours ({draftSlots.length})
+                </Text>
+                {draftSlots.length > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => setDraftSlots([])}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text style={styles.clearHoursText}>Clear All</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
               {draftSlots.length === 0 ? (
                 <Text style={styles.flexEmptyNote}>
                   No hours selected yet. Tap quick slots below or add a custom time range.
@@ -1320,67 +1682,75 @@ export default function TutorDashboard({ navigation, route }) {
                 <Text style={styles.saveHoursBtnText}>Save Flexible Hours</Text>
               )}
             </TouchableOpacity>
+          </View>
 
-            {/* Time Selection Sub-Modal */}
-            <Modal
-              visible={timePickerTarget !== null}
-              transparent
-              animationType="fade"
-              onRequestClose={() => setTimePickerTarget(null)}
+          {/* In-Modal Time Picker Overlay (replaces nested Modal which breaks on iOS) */}
+          {timePickerTarget !== null ? (
+            <TouchableOpacity
+              style={styles.timePickerOverlay}
+              activeOpacity={1}
+              onPress={() => setTimePickerTarget(null)}
             >
-              <TouchableOpacity
-                style={styles.timePickerOverlay}
-                activeOpacity={1}
-                onPress={() => setTimePickerTarget(null)}
+              <View
+                style={styles.timePickerCard}
+                onStartShouldSetResponder={() => true}
               >
-                <View
-                  style={styles.timePickerCard}
-                  onStartShouldSetResponder={() => true}
-                >
+                <View style={styles.timePickerHeaderRow}>
                   <Text style={styles.timePickerTitle}>
                     {timePickerTarget === 'start'
                       ? 'Select Start Time'
                       : 'Select End Time'}
                   </Text>
-                  <FlatList
-                    data={CUSTOM_TIME_OPTIONS}
-                    keyExtractor={(item) => item.timeSpan}
-                    renderItem={({ item }) => {
-                      const active =
-                        timePickerTarget === 'start'
-                          ? customStartTime === item.timeSpan
-                          : customEndTime === item.timeSpan;
-                      return (
-                        <TouchableOpacity
-                          style={[
-                            styles.timeOptionRow,
-                            active && styles.timeOptionRowActive,
-                          ]}
-                          onPress={() => {
-                            if (timePickerTarget === 'start') {
-                              setCustomStartTime(item.timeSpan);
-                            } else {
-                              setCustomEndTime(item.timeSpan);
-                            }
-                            setTimePickerTarget(null);
-                          }}
-                        >
-                          <Text
-                            style={[
-                              styles.timeOptionText,
-                              active && styles.timeOptionTextActive,
-                            ]}
-                          >
-                            {item.label}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    }}
-                  />
+                  <TouchableOpacity onPress={() => setTimePickerTarget(null)}>
+                    <Text style={styles.modalCloseText}>✕</Text>
+                  </TouchableOpacity>
                 </View>
-              </TouchableOpacity>
-            </Modal>
-          </View>
+                <FlatList
+                  data={CUSTOM_TIME_OPTIONS}
+                  keyExtractor={(item) => item.timeSpan}
+                  renderItem={({ item }) => {
+                    const active =
+                      timePickerTarget === 'start'
+                        ? customStartTime === item.timeSpan
+                        : customEndTime === item.timeSpan;
+                    return (
+                      <TouchableOpacity
+                        style={[
+                          styles.timeOptionRow,
+                          active && styles.timeOptionRowActive,
+                        ]}
+                        onPress={() => {
+                          if (timePickerTarget === 'start') {
+                            setCustomStartTime(item.timeSpan);
+                            if (toMinutes(customEndTime) <= toMinutes(item.timeSpan)) {
+                              const nextIdx = CUSTOM_TIME_OPTIONS.findIndex(
+                                (o) => toMinutes(o.timeSpan) >= toMinutes(item.timeSpan) + 60
+                              );
+                              if (nextIdx >= 0) {
+                                setCustomEndTime(CUSTOM_TIME_OPTIONS[nextIdx].timeSpan);
+                              }
+                            }
+                          } else {
+                            setCustomEndTime(item.timeSpan);
+                          }
+                          setTimePickerTarget(null);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.timeOptionText,
+                            active && styles.timeOptionTextActive,
+                          ]}
+                        >
+                          {item.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  }}
+                />
+              </View>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </Modal>
     </SafeAreaView>
@@ -1984,8 +2354,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   studentCardRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
     gap: 6,
   },
   viewDiaryButton: {
@@ -1995,6 +2365,23 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#BFDBFE',
+    minWidth: 74,
+    alignItems: 'center',
+  },
+  removeStudentBtn: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    minWidth: 74,
+    alignItems: 'center',
+  },
+  removeStudentBtnText: {
+    color: '#DC2626',
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   viewDiaryButtonText: {
     fontSize: 11,
@@ -2157,6 +2544,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#94A3B8',
   },
+  diarySubjectFilterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  diarySubjectChip: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  diarySubjectChipActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
+  },
+  diarySubjectChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  diarySubjectChipTextActive: {
+    color: '#1D4ED8',
+    fontWeight: '700',
+  },
   diaryDesc: {
     fontSize: 13,
     color: '#334155',
@@ -2167,6 +2581,49 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#64748B',
     fontStyle: 'italic',
+  },
+  voiceBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8,
+    gap: 8,
+  },
+  voicePlayBtn: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  voicePlayBtnActive: {
+    backgroundColor: '#1D4ED8',
+  },
+  voicePlayBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  voiceTimerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E3A8A',
+  },
+  voiceStopBtn: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  voiceStopBtnText: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '800',
   },
   modalFullBtn: {
     backgroundColor: '#2563EB',
@@ -2364,10 +2821,21 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   timePickerOverlay: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 30,
     backgroundColor: 'rgba(15, 23, 42, 0.5)',
     justifyContent: 'center',
     padding: 28,
+  },
+  timePickerHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
   },
   timePickerCard: {
     backgroundColor: '#FFFFFF',
@@ -2379,7 +2847,20 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#0F172A',
-    marginBottom: 10,
+  },
+  flexHoursLoader: {
+    marginVertical: 8,
+  },
+  flexSectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  clearHoursText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#DC2626',
+    marginTop: 4,
   },
   timeOptionRow: {
     paddingVertical: 10,
