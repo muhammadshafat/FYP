@@ -14,6 +14,7 @@ import Sound from 'react-native-nitro-sound';
 import { COLORS, RADIUS, SHADOW } from './theme';
 import API, { getStudentDiary, getStudentDiarybyTutor } from '../../services/api';
 import NoteRemarksModal from '../NoteRemarksModal';
+import StudentAvatar from '../StudentAvatar';
 
 const audioPlayer = Sound;
 
@@ -384,9 +385,20 @@ export default function StudentDiaryScreen({ navigation, route }) {
         const noteType = String(item.noteType ?? item.NoteType ?? 'general').toLowerCase();
         const isSubjectNote = noteType === 'subject';
         const remarkCount = Number(item.remarkCount ?? item.RemarkCount ?? 0);
+        const noteStatus = String(item.noteStatus ?? item.NoteStatus ?? 'Pending');
+        const resendCount = Number(item.resendCount ?? item.ResendCount ?? 0);
+        const isCompletedNote = noteStatus.toLowerCase() === 'completed';
+        const isRepliedNote = noteStatus.toLowerCase() === 'parent replied';
 
         return (
-            <View style={styles.noteCard}>
+            <View style={[styles.noteCard, resendCount > 0 && !isCompletedNote && styles.resentNoteCard]}>
+                {resendCount > 0 && !isCompletedNote ? (
+                    <View style={styles.resentBanner}>
+                        <Text style={styles.resentBannerText}>
+                            🔁 RESENT BY TEACHER ({resendCount}x) — PLEASE RESPOND
+                        </Text>
+                    </View>
+                ) : null}
 
                 {/* NOTE HEADER */}
                 <View style={styles.noteHeader}>
@@ -396,20 +408,46 @@ export default function StudentDiaryScreen({ navigation, route }) {
                         {item.sname || (isSubjectNote ? 'Subject Note' : 'General Note')}
                     </Text>
 
-                    <View
-                        style={[
-                            styles.noteTypePill,
-                            isSubjectNote ? styles.noteTypePillSubject : styles.noteTypePillGeneral,
-                        ]}
-                    >
-                        <Text
+                    <View style={styles.notePillsRight}>
+                        <View
                             style={[
-                                styles.noteTypePillText,
-                                isSubjectNote ? styles.noteTypePillTextSubject : styles.noteTypePillTextGeneral,
+                                styles.noteStatusPill,
+                                isCompletedNote
+                                    ? styles.noteStatusDone
+                                    : isRepliedNote
+                                        ? styles.noteStatusReplied
+                                        : styles.noteStatusPending,
                             ]}
                         >
-                            {isSubjectNote ? 'Subject Note' : 'General'}
-                        </Text>
+                            <Text
+                                style={[
+                                    styles.noteStatusText,
+                                    isCompletedNote
+                                        ? styles.noteStatusTextDone
+                                        : isRepliedNote
+                                            ? styles.noteStatusTextReplied
+                                            : styles.noteStatusTextPending,
+                                ]}
+                            >
+                                {isCompletedNote ? '✓ Completed' : isRepliedNote ? '💬 Replied' : '⏳ Pending'}
+                            </Text>
+                        </View>
+
+                        <View
+                            style={[
+                                styles.noteTypePill,
+                                isSubjectNote ? styles.noteTypePillSubject : styles.noteTypePillGeneral,
+                            ]}
+                        >
+                            <Text
+                                style={[
+                                    styles.noteTypePillText,
+                                    isSubjectNote ? styles.noteTypePillTextSubject : styles.noteTypePillTextGeneral,
+                                ]}
+                            >
+                                {isSubjectNote ? 'Subject Note' : 'General'}
+                            </Text>
+                        </View>
                     </View>
 
                 </View>
@@ -507,11 +545,18 @@ export default function StudentDiaryScreen({ navigation, route }) {
                     </Text>
                 </TouchableOpacity>
 
-                <Text style={styles.headerTitle}>
-                    {isTutorView
-                        ? (child?.sname ? `${child.sname}'s Today's Diary` : "Today's Diary")
-                        : (child?.sname ? `${child.sname}'s Diary` : 'Student Diary')}
-                </Text>
+                <View style={styles.headerCenter}>
+                    <StudentAvatar
+                        picture={child?.picture ?? child?.Picture ?? child?.studentPicture}
+                        name={child?.sname || 'Student'}
+                        size={34}
+                    />
+                    <Text style={styles.headerTitle} numberOfLines={1}>
+                        {isTutorView
+                            ? (child?.sname ? `${child.sname}'s Today's Diary` : "Today's Diary")
+                            : (child?.sname ? `${child.sname}'s Diary` : 'Student Diary')}
+                    </Text>
+                </View>
 
                 <View style={styles.headerRight} />
 
@@ -719,6 +764,11 @@ export default function StudentDiaryScreen({ navigation, route }) {
                                 ? {
                                     ...entry,
                                     remarkCount: Number(entry.remarkCount ?? entry.RemarkCount ?? 0) + 1,
+                                    noteStatus:
+                                        !isTutorView &&
+                                        String(entry.noteStatus ?? entry.NoteStatus ?? 'Pending').toLowerCase() === 'pending'
+                                            ? 'Parent Replied'
+                                            : entry.noteStatus ?? entry.NoteStatus,
                                 }
                                 : entry
                         )
@@ -772,10 +822,19 @@ const styles = StyleSheet.create({
         color: COLORS.textPrimary,
     },
 
+    headerCenter: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+
     headerTitle: {
-        fontSize: 18,
+        fontSize: 17,
         fontWeight: '700',
         color: COLORS.textPrimary,
+        flexShrink: 1,
     },
 
     headerRight: {
@@ -886,6 +945,46 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: COLORS.divider,
     },
+
+    resentNoteCard: {
+        borderColor: '#F59E0B',
+        borderWidth: 1.5,
+        backgroundColor: '#FFFDF7',
+    },
+
+    resentBanner: {
+        backgroundColor: '#FEF3C7',
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        marginBottom: 10,
+    },
+
+    resentBannerText: {
+        color: '#B45309',
+        fontSize: 11,
+        fontWeight: '800',
+    },
+
+    notePillsRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+
+    noteStatusPill: {
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 999,
+    },
+
+    noteStatusDone: { backgroundColor: '#DCFCE7' },
+    noteStatusReplied: { backgroundColor: '#EDE9FE' },
+    noteStatusPending: { backgroundColor: '#FEF3C7' },
+    noteStatusText: { fontSize: 10, fontWeight: '800' },
+    noteStatusTextDone: { color: '#15803D' },
+    noteStatusTextReplied: { color: '#6D28D9' },
+    noteStatusTextPending: { color: '#B45309' },
 
     noteHeader: {
         flexDirection: 'row',

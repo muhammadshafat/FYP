@@ -27,6 +27,7 @@ import {
     addNoteDiary,
     uploadVoice,
 } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 const BLUE = '#2979FF';
 const BLUE_LIGHT = '#E8F0FE';
@@ -123,6 +124,8 @@ const SelectList = ({
     labelKey,
     valueKey,
     multiSelect = false,
+    showAvatar = false,
+    highlightAssigned = false,
     emptyText = 'No data found',
     loading = false,
     maxHeight,
@@ -148,12 +151,18 @@ const SelectList = ({
             return `${option.cname || 'Class'} (${option.section || 'No Section'})`;
         }
 
+        // DISPLAY STUDENT NAME WITH FATHER NAME IN BRACKETS
+        if (showAvatar && option.fatherName) {
+            return `${option[labelKey] || ''} (${option.fatherName})`;
+        }
+
         return option[labelKey] || '';
     };
 
     const items = options.map((option, index) => {
 
         const active = isActive(option);
+        const isAssigned = highlightAssigned && Boolean(option.assignedToday);
 
         return (
 
@@ -161,6 +170,7 @@ const SelectList = ({
                 key={String(option[valueKey])}
                 style={[
                     styles.listItem,
+                    isAssigned && styles.assignedItem,
                     active && styles.activeItem,
                     index === options.length - 1 && styles.lastItem,
                 ]}
@@ -168,14 +178,29 @@ const SelectList = ({
                 activeOpacity={0.7}
             >
 
-                <Text
-                    style={[
-                        styles.itemText,
-                        active && styles.activeItemText,
-                    ]}
-                >
-                    {getOptionLabel(option)}
-                </Text>
+                <View style={styles.itemLeftRow}>
+                    {showAvatar ? (
+                        <StudentAvatar
+                            picture={option.picture ?? option.Picture}
+                            name={getOptionLabel(option)}
+                            size={34}
+                        />
+                    ) : null}
+                    <Text
+                        style={[
+                            styles.itemText,
+                            isAssigned && styles.assignedItemText,
+                            active && styles.activeItemText,
+                        ]}
+                    >
+                        {getOptionLabel(option)}
+                    </Text>
+                    {isAssigned ? (
+                        <View style={styles.assignedBadge}>
+                            <Text style={styles.assignedBadgeText}>✓ Assigned</Text>
+                        </View>
+                    ) : null}
+                </View>
 
                 <View
                     style={[
@@ -418,6 +443,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     (subResult.value?.data || []).map(s => ({
                         sid: Number(s.sid),
                         sname: s.sname,
+                        assignedToday: Boolean(s.assignedToday ?? s.AssignedToday),
                     }))
                 );
 
@@ -445,6 +471,10 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     (stuResult.value?.data || []).map(s => ({
                         sid: Number(s.sid),
                         sname: s.sname,
+                        picture: s.picture ?? s.Picture ?? null,
+                        fatherName: String(
+                            s.fatherName ?? s.FatherName ?? s.parentName ?? s.ParentName ?? ''
+                        ).trim(),
                     }))
                 );
 
@@ -852,7 +882,8 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
             }
 
 
-            // NOTES FOR SELECTED STUDENTS
+            // NOTES FOR SELECTED STUDENTS (shared batchKey groups all selected students together)
+            const noteBatchKey = `note_${tid}_${Date.now()}`;
             const results = await Promise.allSettled(
 
                 selectedStudents.map(student =>
@@ -865,6 +896,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                         description: trimmedDescription,
                         category: 'Note',
                         noteType,
+                        batchKey: noteBatchKey,
                         voiceNote: voiceNote,
                         voiceDuration: voiceUri ? Math.max(1, recordSeconds) : null,
                     })
@@ -1151,6 +1183,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                             onSelect={setSelectedSubject}
                             labelKey="sname"
                             valueKey="sid"
+                            highlightAssigned={category === 'HomeWork'}
                             loading={loadingClassData}
                             emptyText="No subjects found"
                         />
@@ -1170,6 +1203,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                             labelKey="sname"
                             valueKey="sid"
                             multiSelect
+                            showAvatar
                             loading={loadingClassData}
                             emptyText="No students found"
                             maxHeight={STUDENT_LIST_MAX_HEIGHT}
@@ -1483,6 +1517,41 @@ const styles = StyleSheet.create({
         borderColor: GRAY_BORDER,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+
+    itemLeftRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flex: 1,
+        paddingRight: 8,
+        flexWrap: 'wrap',
+    },
+
+    assignedItem: {
+        backgroundColor: '#ECFDF5',
+        borderLeftWidth: 4,
+        borderLeftColor: '#16A34A',
+    },
+
+    assignedItemText: {
+        color: '#166534',
+        fontWeight: '700',
+    },
+
+    assignedBadge: {
+        backgroundColor: '#DCFCE7',
+        borderWidth: 1,
+        borderColor: '#86EFAC',
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 12,
+    },
+
+    assignedBadgeText: {
+        color: '#15803D',
+        fontSize: 11,
+        fontWeight: '800',
     },
 
     selectionActive: {

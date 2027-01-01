@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { getTeacherComplaints } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 const FILTER_TABS = ['All', 'Pending', 'Resolved'];
 
@@ -79,6 +80,7 @@ export default function TeacherComplaints({ navigation, route }) {
         const category = getField(item, 'category', 'Category') || 'General';
         const description = getField(item, 'description', 'Description');
         const studentName = getField(item, 'studentName', 'StudentName') || 'Student';
+        const studentPicture = getField(item, 'studentPicture', 'StudentPicture');
         const parentName = getField(item, 'parentName', 'ParentName') || 'Parent';
         const className = getField(item, 'className', 'ClassName');
         const section = getField(item, 'section', 'Section');
@@ -115,7 +117,10 @@ export default function TeacherComplaints({ navigation, route }) {
                 <Text style={styles.desc} numberOfLines={2}>{description}</Text>
 
                 <View style={styles.metaRow}>
-                    <Text style={styles.meta}>👤 {studentName} ({classLabel})</Text>
+                    <View style={styles.studentMetaRow}>
+                        <StudentAvatar picture={studentPicture} name={studentName} size={28} />
+                        <Text style={styles.meta}>{studentName} ({classLabel})</Text>
+                    </View>
                     <Text style={styles.meta}>Parent: {parentName}</Text>
                 </View>
 
@@ -240,8 +245,9 @@ const styles = StyleSheet.create({
     },
     typePillText: { fontSize: 11, fontWeight: '600', color: '#1D4ED8' },
     desc: { fontSize: 13, color: '#374151', marginTop: 8, lineHeight: 19 },
-    metaRow: { marginTop: 10, gap: 2 },
-    meta: { fontSize: 12, color: '#6B7280' },
+    metaRow: { marginTop: 10, gap: 4 },
+    studentMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    meta: { fontSize: 12, color: '#6B7280', flexShrink: 1 },
     footer: {
         flexDirection: 'row',
         justifyContent: 'space-between',

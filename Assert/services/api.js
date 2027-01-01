@@ -50,6 +50,10 @@ export const getNoteRemarks = (did) =>
   API.get(`/UpdateDiary/notes/${did}/remarks`);
 export const addNoteRemark = (did, data) =>
   API.post(`/UpdateDiary/notes/${did}/remarks`, data);
+export const updateTeacherNoteStatus = (did, status) =>
+  API.put(`/UpdateDiary/notes/${did}/status`, { status });
+export const resendTeacherNotes = (data) =>
+  API.post('/UpdateDiary/notes/resend', data);
 
 // 🔹 GET all classes (for the dropdown)
 export const getAllClasses = () => API.get('/Class');
@@ -198,6 +202,22 @@ export const submitTutorCourse = (data) =>
 export const sendPrincipalNotification = (data) =>
   API.post('/Notification/multiple', data);
 
+export const sendTargetedNotification = (data) =>
+  API.post('/Notification/targeted', data);
+
+export const getPrincipalNotificationBatches = (principalId) =>
+  API.get(
+    principalId
+      ? `/Notification/batches?principalId=${encodeURIComponent(String(principalId))}`
+      : '/Notification/batches'
+  );
+
+export const updateNotificationRecipientStatus = (recordId, status, remarks) =>
+  API.put(`/Notification/records/${recordId}/status`, { status, remarks });
+
+export const recallNotificationBatch = (batchId, payload = {}) =>
+  API.post(`/Notification/batches/${batchId}/recall`, payload);
+
 export const getRecipientNotifications = (recipientRole, recipientId) =>
   API.get(
     `/Notification/recipient/${encodeURIComponent(String(recipientRole).trim().toLowerCase())}/${encodeURIComponent(String(recipientId).trim())}`
@@ -254,6 +274,74 @@ export const uploadVoice = async (uri) => {
 
   const baseUrl = String(API.defaults.baseURL || '').replace(/\/+$/, '');
   const response = await fetch(`${baseUrl}/Diary/upload-voice`, {
+    method: 'POST',
+    body: formData,
+    headers: {
+      Accept: 'application/json',
+    },
+  });
+
+  const rawText = await response.text();
+  let parsed = null;
+  try {
+    parsed = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    parsed = rawText;
+  }
+
+  if (!response.ok) {
+    const err = new Error(
+      (parsed && parsed.message) ||
+        (typeof parsed === 'string' && parsed) ||
+        `Upload failed (${response.status})`
+    );
+    err.response = { status: response.status, data: parsed };
+    throw err;
+  }
+
+  return { data: parsed };
+};
+
+// 🔹 Build full image URL from a stored relative path (e.g. uploads/students/abc.jpg)
+export const getStudentImageUrl = (picturePath) => {
+  if (!picturePath) return null;
+  const value = String(picturePath).trim();
+  if (!value) return null;
+  if (/^(https?:|file:|content:|data:)/i.test(value)) return value;
+  const host = String(API.defaults.baseURL || '')
+    .replace(/\/api\/?$/i, '')
+    .replace(/\/$/, '');
+  return `${host}/${value.replace(/^\/+/, '')}`;
+};
+
+// 🔹 Upload student picture using native fetch() for reliable multipart form upload
+export const uploadStudentPicture = async (asset) => {
+  const rawUri = typeof asset === 'string' ? asset : asset?.uri;
+  if (!rawUri) {
+    throw new Error('Please select a picture first.');
+  }
+
+  let fileUri = String(rawUri).trim().replace(/^file:\/{4,}/i, 'file:///');
+  if (fileUri.startsWith('/')) {
+    fileUri = `file://${fileUri}`;
+  }
+
+  const fileName =
+    (typeof asset === 'object' && asset?.fileName) ||
+    `student_${Date.now()}.jpg`;
+  const mimeType =
+    (typeof asset === 'object' && asset?.type) ||
+    (fileName.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+
+  const formData = new FormData();
+  formData.append('image', {
+    uri: fileUri,
+    name: fileName,
+    type: mimeType,
+  });
+
+  const baseUrl = String(API.defaults.baseURL || '').replace(/\/+$/, '');
+  const response = await fetch(`${baseUrl}/Student/upload-picture`, {
     method: 'POST',
     body: formData,
     headers: {

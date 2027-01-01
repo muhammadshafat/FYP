@@ -36,6 +36,7 @@ import {
   toMinutes,
 } from '../../services/flexibleHours';
 import NoteRemarksModal from '../NoteRemarksModal';
+import StudentAvatar from '../StudentAvatar';
 
 /* Normalizes backend status variants (approved/declined/...) to pending | accepted | rejected. */
 const normalizeStatus = (value) => {
@@ -246,6 +247,7 @@ export default function TutorDashboard({ navigation, route }) {
           id: String(r.id ?? r.Id),
           studentId: sid,
           studentName: r.studentName ?? r.StudentName ?? r.stname ?? r.Stname ?? `Student #${sid}`,
+          studentPicture: r.studentPicture ?? r.StudentPicture ?? r.picture ?? r.Picture ?? null,
           className: r.className ?? r.ClassName ?? r.classname ?? r.Classname ?? (cid ? `Class ${cid}` : 'Class'),
           parentName: r.parentName ?? r.ParentName ?? 'Parent',
           parentPhone: r.parentPhone ?? r.ParentPhone ?? '',
@@ -278,6 +280,7 @@ export default function TutorDashboard({ navigation, route }) {
           byId.set(key, {
             sid: sid > 0 ? sid : name,
             sname: name,
+            picture: s.picture ?? s.Picture ?? s.studentPicture ?? null,
             cid: s.cid ?? s.Cid,
             className:
               [s.cname ?? s.Cname ?? s.ClassName, s.section ?? s.Section ?? s.ClassSection]
@@ -298,6 +301,7 @@ export default function TutorDashboard({ navigation, route }) {
             byId.set(key, {
               sid: Number(r.studentId) || r.studentId,
               sname: r.studentName,
+              picture: r.studentPicture || null,
               cid: r.cid,
               className: r.className,
               subjectName: r.subject || '',
@@ -642,6 +646,7 @@ export default function TutorDashboard({ navigation, route }) {
       child: {
         sid: student.sid || student.studentId,
         sname: student.sname || student.studentName,
+        picture: student.picture || student.studentPicture || null,
         cname: student.className || student.cname || `Class ${student.cid || 1}`,
         cid: student.cid,
       },
@@ -758,11 +763,11 @@ export default function TutorDashboard({ navigation, route }) {
         {/* Top Header: Student & Status Badge */}
         <View style={styles.cardHeader}>
           <View style={styles.cardHeaderLeft}>
-            <View style={styles.studentAvatarMini}>
-              <Text style={styles.studentAvatarTextMini}>
-                {item.studentName?.charAt(0) || 'S'}
-              </Text>
-            </View>
+            <StudentAvatar
+              picture={item.studentPicture}
+              name={item.studentName || 'S'}
+              size={40}
+            />
             <View>
               <Text style={styles.studentNameTitle}>{item.studentName}</Text>
               <Text style={styles.classSubtitle}>{item.className}</Text>
@@ -907,11 +912,11 @@ export default function TutorDashboard({ navigation, route }) {
           onPress={() => openDiaryQuickView(item)}
           activeOpacity={0.7}
         >
-          <View style={styles.studentAvatar}>
-            <Text style={styles.studentAvatarText}>
-              {item.sname?.charAt(0)?.toUpperCase() || 'S'}
-            </Text>
-          </View>
+          <StudentAvatar
+            picture={item.picture || item.studentPicture}
+            name={item.sname}
+            size={46}
+          />
           <View style={styles.studentDetails}>
             <Text style={styles.studentName}>{item.sname}</Text>
             <View style={styles.studentPillsRow}>

@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { getRecipientNotifications, markNotificationRead } from '../services/api';
+import StudentAvatar from './StudentAvatar';
 
 const BLUE = '#2979FF';
 const BG = '#F4F7FB';
@@ -192,9 +193,18 @@ export default function NotificationInbox({ navigation, route }) {
             recipientId;
 
         const isFinance = String(type).toLowerCase() === 'finance';
+        const isRecall = Boolean(item.isRecall ?? item.IsRecall) || String(title).startsWith('[RECALL');
+        const studentName = item.studentName ?? item.StudentName ?? null;
+        const studentPicture = item.studentPicture ?? item.StudentPicture ?? null;
+        const classLabel = item.classLabel ?? item.ClassLabel ?? null;
 
         return (
-            <View style={styles.card}>
+            <View style={[styles.card, isRecall && styles.recallCard]}>
+                {isRecall ? (
+                    <View style={styles.recallBanner}>
+                        <Text style={styles.recallBannerText}>🔔 RECALL REMINDER FROM PRINCIPAL</Text>
+                    </View>
+                ) : null}
 
                 <View style={styles.cardTop}>
 
@@ -234,6 +244,15 @@ export default function NotificationInbox({ navigation, route }) {
                 </View>
 
                 <View style={styles.divider} />
+
+                {studentName ? (
+                    <View style={styles.studentTagRow}>
+                        <StudentAvatar picture={studentPicture} name={studentName} size={30} />
+                        <Text style={styles.studentTagText}>
+                            For Student: {studentName}{classLabel ? ` (${classLabel})` : ''}
+                        </Text>
+                    </View>
+                ) : null}
 
                 {/* NOTIFICATION TITLE */}
                 <Text style={styles.notificationTitle}>
@@ -490,6 +509,44 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: BORDER,
         elevation: 2
+    },
+
+    recallCard: {
+        borderColor: '#F59E0B',
+        borderWidth: 1.5,
+        backgroundColor: '#FFFDF7'
+    },
+
+    recallBanner: {
+        backgroundColor: '#FEF3C7',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 8,
+        marginBottom: 10
+    },
+
+    recallBannerText: {
+        color: '#B45309',
+        fontSize: 11,
+        fontWeight: '800'
+    },
+
+    studentTagRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#EFF6FF',
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 10,
+        marginBottom: 10
+    },
+
+    studentTagText: {
+        color: '#1E40AF',
+        fontSize: 12.5,
+        fontWeight: '700',
+        flex: 1
     },
 
     cardTop: {

@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Dropdown } from 'react-native-element-dropdown';
 import { getParentChildren, getRecipientNotifications } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 // ======================================================
 // MAIN SCREEN
@@ -99,6 +100,9 @@ const ParentDashboard = ({ navigation, route }) => {
             }));
 
             setChildren(formatted);
+            if (formatted.length > 0 && !selectedChild) {
+                setSelectedChild(formatted[0]);
+            }
         } catch (err) {
             console.log('Get Children Error:', err?.response?.data || err?.message);
             Alert.alert('Error', 'Unable to load children.');
@@ -225,8 +229,34 @@ const ParentDashboard = ({ navigation, route }) => {
                         placeholder="Choose your child"
                         value={selectedChild?.value || null}
                         onChange={handleChildChange}
+                        renderItem={(item) => (
+                            <View style={styles.childDropdownItem}>
+                                <StudentAvatar
+                                    picture={item?.data?.picture ?? item?.data?.Picture}
+                                    name={item?.data?.sname || item?.label}
+                                    size={34}
+                                />
+                                <Text style={styles.childDropdownText}>{item.label}</Text>
+                            </View>
+                        )}
                     />
                 )}
+
+                {selectedChild?.data ? (
+                    <View style={styles.selectedChildPreview}>
+                        <StudentAvatar
+                            picture={selectedChild.data.picture ?? selectedChild.data.Picture}
+                            name={selectedChild.data.sname}
+                            size={48}
+                        />
+                        <View style={styles.selectedChildMeta}>
+                            <Text style={styles.selectedChildName}>{selectedChild.data.sname}</Text>
+                            <Text style={styles.selectedChildClass}>
+                                {[selectedChild.data.cname, selectedChild.data.section].filter(Boolean).join(' - ')}
+                            </Text>
+                        </View>
+                    </View>
+                ) : null}
             </View>
 
             {/* CONTENT */}
@@ -420,4 +450,26 @@ const styles = StyleSheet.create({
     },
     outlineText: { color: '#374151', fontWeight: '600' },
     complaintButtons: { flexDirection: 'row', marginTop: 10 },
+    childDropdownItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 10,
+        borderBottomWidth: 1,
+        borderBottomColor: '#F3F4F6',
+    },
+    childDropdownText: { fontSize: 14, fontWeight: '600', color: '#111827', flex: 1 },
+    selectedChildPreview: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 10,
+        paddingTop: 10,
+        borderTopWidth: 1,
+        borderTopColor: '#F1F5F9',
+        gap: 12,
+    },
+    selectedChildMeta: { flex: 1 },
+    selectedChildName: { fontSize: 15, fontWeight: '700', color: '#111827' },
+    selectedChildClass: { fontSize: 12, color: '#2979FF', fontWeight: '600', marginTop: 2 },
 });

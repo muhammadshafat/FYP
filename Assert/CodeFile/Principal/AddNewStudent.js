@@ -12,6 +12,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { launchImageLibrary } from 'react-native-image-picker';
 import {
     addStudent,
     deleteStudent,
@@ -19,7 +20,9 @@ import {
     getAllParents,
     getAllStudents,
     updateStudent,
+    uploadStudentPicture,
 } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 import {
     PRINCIPAL_COLORS,
     PickerModal,
@@ -35,6 +38,7 @@ const normalizeStudent = (s) => ({
     sname: String(s?.sname ?? s?.Sname ?? s?.name ?? '').trim(),
     pid: String(s?.pid ?? s?.Pid ?? '').trim(),
     cid: Number(s?.cid ?? s?.Cid ?? 0),
+    picture: s?.picture ?? s?.Picture ?? null,
 });
 
 const normalizeParentOption = (p) => ({
@@ -60,6 +64,9 @@ export default function AddNewStudentScreen({ navigation }) {
     const [selectedClass, setSelectedClass] = useState(null);
     const [showClassPicker, setShowClassPicker] = useState(false);
     const [showParentPicker, setShowParentPicker] = useState(false);
+    const [pickedPhoto, setPickedPhoto] = useState(null); // newly picked asset from device
+    const [existingPicture, setExistingPicture] = useState(null); // saved server path when editing
+    const [pictureRemoved, setPictureRemoved] = useState(false);
     const [saving, setSaving] = useState(false);
 
     const isEditing = editingStudent !== null;
@@ -127,6 +134,9 @@ export default function AddNewStudentScreen({ navigation }) {
         setStudentPassword('');
         setCnic('');
         setSelectedClass(null);
+        setPickedPhoto(null);
+        setExistingPicture(null);
+        setPictureRemoved(false);
     };
 
     const startEdit = (student) => {
@@ -136,7 +146,38 @@ export default function AddNewStudentScreen({ navigation }) {
         setCnic(student.pid);
         const cls = classes.find((c) => c.cid === student.cid) || null;
         setSelectedClass(cls);
+        setPickedPhoto(null);
+        setExistingPicture(student.picture || null);
+        setPictureRemoved(false);
         setMode('form');
+    };
+
+    const handlePickStudentPhoto = async () => {
+        try {
+            const result = await launchImageLibrary({
+                mediaType: 'photo',
+                selectionLimit: 1,
+                quality: 0.8,
+            });
+            if (result?.didCancel) return;
+            if (result?.errorCode) {
+                Alert.alert('Photo Selection Error', result.errorMessage || 'Could not open system photo library.');
+                return;
+            }
+            const asset = result?.assets?.[0];
+            if (asset?.uri) {
+                setPickedPhoto(asset);
+                setPictureRemoved(false);
+            }
+        } catch (err) {
+            Alert.alert('Error', err?.message || 'Could not open system files.');
+        }
+    };
+
+    const handleRemovePhoto = () => {
+        setPickedPhoto(null);
+        setExistingPicture(null);
+        setPictureRemoved(true);
     };
 
     const validateForm = () => {
@@ -168,11 +209,20 @@ export default function AddNewStudentScreen({ navigation }) {
 
         setSaving(true);
         try {
+            let pictureValue;
+            if (pickedPhoto?.uri) {
+                const uploadRes = await uploadStudentPicture(pickedPhoto);
+                pictureValue = uploadRes?.data?.picture || uploadRes?.data?.pictureUrl || null;
+            } else if (pictureRemoved) {
+                pictureValue = '';
+            }
+
             const payload = {
                 sname: studentName.trim(),
                 password: studentPassword,
                 pid: cnic.trim(),
                 cid: selectedClass.cid,
+                ...(pictureValue !== undefined ? { picture: pictureValue } : {}),
             };
 
             if (isEditing) {
@@ -271,6 +321,45 @@ export default function AddNewStudentScreen({ navigation }) {
                         ) : null}
                     </View>
 
+                    {/* Student Picture Picker */}
+                    <View style={styles.photoPickerCard}>
+                        <StudentAvatar
+                            picture={pickedPhoto?.uri || existingPicture}
+                            name={studentName || 'S'}
+                            size={76}
+                        />
+                        <View style={styles.photoPickerMeta}>
+                            <Text style={styles.photoTitle}>Student Picture</Text>
+                            <Text style={styles.photoHint}>
+                                {pickedPhoto?.fileName
+                                    ? `Selected: ${pickedPhoto.fileName}`
+                                    : existingPicture
+                                        ? 'Saved picture attached'
+                                        : 'Select a photo from device gallery / files'}
+                            </Text>
+                            <View style={styles.photoBtnRow}>
+                                <TouchableOpacity
+                                    style={styles.photoPickBtn}
+                                    onPress={handlePickStudentPhoto}
+                                    disabled={saving}
+                                >
+                                    <Text style={styles.photoPickBtnText}>
+                                        {pickedPhoto || existingPicture ? 'Change Picture' : 'Select Picture'}
+                                    </Text>
+                                </TouchableOpacity>
+                                {(pickedPhoto || existingPicture) ? (
+                                    <TouchableOpacity
+                                        style={styles.photoRemoveBtn}
+                                        onPress={handleRemovePhoto}
+                                        disabled={saving}
+                                    >
+                                        <Text style={styles.photoRemoveBtnText}>Remove</Text>
+                                    </TouchableOpacity>
+                                ) : null}
+                            </View>
+                        </View>
+                    </View>
+
                     <Text style={styles.label}>Student Name</Text>
                     <TextInput
                         style={styles.input}
@@ -361,6 +450,12 @@ export default function AddNewStudentScreen({ navigation }) {
                             contentContainerStyle={styles.listContent}
                             renderItem={({ item }) => (
                                 <View style={styles.card}>
+                                    <StudentAvatar
+                                        picture={item.picture}
+                                        name={item.sname}
+                                        size={48}
+                                        style={styles.listAvatar}
+                                    />
                                     <View style={styles.cardInfo}>
                                         <Text style={styles.cardTitle}>{item.sname}</Text>
                                         <Text style={styles.cardBadge}>
@@ -563,4 +658,34 @@ const styles = StyleSheet.create({
         borderRadius: 8,
     },
     deleteBtnText: { color: PRINCIPAL_COLORS.red, fontSize: 12.5, fontWeight: '700' },
+    photoPickerCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: PRINCIPAL_COLORS.white,
+        borderWidth: 1,
+        borderColor: PRINCIPAL_COLORS.border,
+        borderRadius: 12,
+        padding: 12,
+        marginBottom: 8,
+        gap: 14,
+    },
+    photoPickerMeta: { flex: 1 },
+    photoTitle: { fontSize: 14, fontWeight: '700', color: PRINCIPAL_COLORS.textDark },
+    photoHint: { fontSize: 12, color: PRINCIPAL_COLORS.textMid, marginTop: 2 },
+    photoBtnRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
+    photoPickBtn: {
+        backgroundColor: PRINCIPAL_COLORS.blueLight,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 8,
+    },
+    photoPickBtnText: { color: PRINCIPAL_COLORS.blue, fontSize: 12.5, fontWeight: '700' },
+    photoRemoveBtn: {
+        backgroundColor: '#FEE2E2',
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 8,
+    },
+    photoRemoveBtnText: { color: PRINCIPAL_COLORS.red, fontSize: 12.5, fontWeight: '700' },
+    listAvatar: { marginRight: 12 },
 });

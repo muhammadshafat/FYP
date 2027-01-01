@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { deleteComplaint, updateComplaintStatus } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 const getField = (obj, ...keys) => {
     for (const k of keys) {
@@ -44,6 +45,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
     const complaintTo = getField(complaint, 'complaintTo', 'ComplaintTo') || 'Principal';
     const parentName = getField(complaint, 'parentName', 'ParentName') || '—';
     const studentName = getField(complaint, 'studentName', 'StudentName') || '—';
+    const studentPicture = getField(complaint, 'studentPicture', 'StudentPicture');
     const className = getField(complaint, 'className', 'ClassName');
     const section = getField(complaint, 'section', 'Section');
     const classLabel = [className, section].filter(Boolean).join(' - ') || '—';
@@ -155,7 +157,10 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                         </View>
                         <View style={styles.infoCol}>
                             <Text style={styles.infoLabel}>STUDENT</Text>
-                            <Text style={styles.infoValue}>{studentName}</Text>
+                            <View style={styles.studentInlineRow}>
+                                <StudentAvatar picture={studentPicture} name={studentName} size={32} />
+                                <Text style={styles.infoValue}>{studentName}</Text>
+                            </View>
                         </View>
                     </View>
 
@@ -295,7 +300,8 @@ const styles = StyleSheet.create({
     infoGrid: { flexDirection: 'row', gap: 12 },
     infoCol: { flex: 1 },
     infoLabel: { fontSize: 10, fontWeight: '700', color: '#9CA3AF', letterSpacing: 0.7, marginBottom: 3 },
-    infoValue: { fontSize: 14, fontWeight: '700', color: '#1A1A1A' },
+    studentInlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+    infoValue: { fontSize: 14, fontWeight: '700', color: '#1A1A1A', flexShrink: 1 },
     classText: { color: '#1976D2' },
     divider: { height: 1, backgroundColor: '#F0F0F0', marginVertical: 12 },
     complaintTitle: { fontSize: 16, fontWeight: '800', color: '#1A1A1A', marginBottom: 8 },

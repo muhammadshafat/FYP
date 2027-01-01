@@ -15,6 +15,7 @@ import {
     getComplaintClassContext,
     submitComplaint,
 } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 const PRINCIPAL_CATEGORIES = [
     'Teacher Complaint',
@@ -253,11 +254,18 @@ export default function EnterComplaintScreen({ navigation, route }) {
             <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
                 {/* Child Banner */}
                 <View style={styles.childBanner}>
-                    <Text style={styles.childBannerLabel}>STUDENT</Text>
-                    <Text style={styles.childBannerValue}>
-                        {child?.sname || 'Selected Child'}
-                        {classLabel ? ` • ${classLabel}` : ''}
-                    </Text>
+                    <StudentAvatar
+                        picture={child?.picture ?? child?.Picture}
+                        name={child?.sname || 'S'}
+                        size={44}
+                    />
+                    <View style={styles.childBannerInfo}>
+                        <Text style={styles.childBannerLabel}>STUDENT</Text>
+                        <Text style={styles.childBannerValue}>
+                            {child?.sname || 'Selected Child'}
+                            {classLabel ? ` • ${classLabel}` : ''}
+                        </Text>
+                    </View>
                 </View>
 
                 {/* Complaint To */}
@@ -512,6 +520,9 @@ const styles = StyleSheet.create({
     spacer: { width: 36 },
     scroll: { padding: 16, paddingBottom: 30 },
     childBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
         backgroundColor: '#EFF6FF',
         borderRadius: 12,
         padding: 12,
@@ -519,6 +530,7 @@ const styles = StyleSheet.create({
         borderLeftColor: '#2979FF',
         marginBottom: 14,
     },
+    childBannerInfo: { flex: 1 },
     childBannerLabel: { fontSize: 10, fontWeight: '800', color: '#2979FF', letterSpacing: 0.7 },
     childBannerValue: { fontSize: 15, fontWeight: '700', color: '#111827', marginTop: 2 },
     sectionLabel: {

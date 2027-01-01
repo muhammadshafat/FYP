@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { getParentComplaints } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 const FILTER_TABS = ['All', 'Pending', 'Resolved'];
 
@@ -89,6 +90,7 @@ export default function ViewComplaintScreen({ navigation, route }) {
         const description = getField(item, 'description', 'Description');
         const response = getField(item, 'response', 'Response');
         const studentName = getField(item, 'studentName', 'StudentName') || child?.sname || '';
+        const studentPicture = getField(item, 'studentPicture', 'StudentPicture') || child?.picture || child?.Picture || null;
         const className = getField(item, 'className', 'ClassName');
         const section = getField(item, 'section', 'Section');
         const targetTeacher = getField(item, 'targetTeacherName', 'TargetTeacherName');
@@ -127,9 +129,12 @@ export default function ViewComplaintScreen({ navigation, route }) {
                             <Text style={styles.metaItem}>Subject: {subjectName}</Text>
                         ) : null}
                         {studentName ? (
-                            <Text style={styles.metaItem}>
-                                Student: {studentName}{classLabel ? ` (${classLabel})` : ''}
-                            </Text>
+                            <View style={styles.studentMetaRow}>
+                                <StudentAvatar picture={studentPicture} name={studentName} size={24} />
+                                <Text style={styles.metaItem}>
+                                    Student: {studentName}{classLabel ? ` (${classLabel})` : ''}
+                                </Text>
+                            </View>
                         ) : null}
                     </View>
 
@@ -264,8 +269,9 @@ const styles = StyleSheet.create({
     badgeTextResolved: { color: '#15803D' },
     cardTitle: { fontSize: 15, fontWeight: '700', color: '#111827', marginTop: 6 },
     cardDesc: { fontSize: 13, color: '#374151', marginTop: 4, lineHeight: 19 },
-    metaWrap: { marginTop: 10, gap: 2 },
-    metaItem: { fontSize: 12, color: '#6B7280' },
+    metaWrap: { marginTop: 10, gap: 4 },
+    studentMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+    metaItem: { fontSize: 12, color: '#6B7280', flexShrink: 1 },
     replyBox: {
         marginTop: 10,
         padding: 10,

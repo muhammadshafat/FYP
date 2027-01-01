@@ -208,6 +208,7 @@ export default function LoginScreen({ navigation }) {
                         styles.roleLabel,
                         isSelected && styles.roleLabelActive,
                       ]}
+                      
                     >
                       {role.label}
                     </Text>

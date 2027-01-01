@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { getPrincipalComplaints } from '../../services/api';
+import StudentAvatar from '../StudentAvatar';
 
 const FILTER_TABS = ['All', 'Pending', 'Resolved'];
 
@@ -69,6 +70,7 @@ export default function PrincipalComplaintsScreen({ navigation }) {
         const category = getField(item, 'category', 'Category') || 'General';
         const description = getField(item, 'description', 'Description');
         const studentName = getField(item, 'studentName', 'StudentName', 'sname') || 'Student';
+        const studentPicture = getField(item, 'studentPicture', 'StudentPicture');
         const parentName = getField(item, 'parentName', 'ParentName', 'pname') || 'Parent';
         const className = getField(item, 'className', 'ClassName');
         const section = getField(item, 'section', 'Section');
@@ -105,7 +107,10 @@ export default function PrincipalComplaintsScreen({ navigation }) {
                 <View style={styles.cardRow}>
                     <View style={styles.cardCol}>
                         <Text style={styles.label}>STUDENT</Text>
-                        <Text style={styles.value}>{studentName} ({classLabel})</Text>
+                        <View style={styles.studentRow}>
+                            <StudentAvatar picture={studentPicture} name={studentName} size={28} />
+                            <Text style={styles.value} numberOfLines={2}>{studentName} ({classLabel})</Text>
+                        </View>
                     </View>
                     <View style={styles.cardCol}>
                         <Text style={styles.label}>PARENT</Text>
@@ -241,7 +246,8 @@ const styles = StyleSheet.create({
     cardRow: { flexDirection: 'row', marginVertical: 8, gap: 10 },
     cardCol: { flex: 1 },
     label: { fontSize: 10, fontWeight: '700', color: '#9CA3AF' },
-    value: { fontSize: 13, fontWeight: '600', color: '#1F2937', marginTop: 2 },
+    studentRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+    value: { fontSize: 13, fontWeight: '600', color: '#1F2937', marginTop: 2, flexShrink: 1 },
     preview: { fontSize: 13, color: '#4B5563', lineHeight: 18 },
     cardFooter: {
         flexDirection: 'row',
