@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -30,6 +30,7 @@ import {
 } from './principalHelpers';
 
 export default function TutorRegisterScreen({ navigation }) {
+    // ─── State variables ──────────────────────────────────────────────────────
     const [mode, setMode] = useState('existing'); // 'existing' | 'new' | 'list'
 
     const [teachers, setTeachers] = useState([]);
@@ -53,18 +54,43 @@ export default function TutorRegisterScreen({ navigation }) {
 
     const isEditing = editingTutor !== null;
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadAll = useCallback(async (isRefresh = false) => {
         try {
-            if (isRefresh) setRefreshing(true);
-            else setLoadingData(true);
+            if (isRefresh) {
+                setRefreshing(true);
+            } else {
+                setLoadingData(true);
+            }
 
-            const [teacherRes, tutorRes] = await Promise.all([
+            const results = await Promise.all([
                 getAllTeachers(),
                 getAllTutors(),
             ]);
+            const teacherRes = results[0];
+            const tutorRes = results[1];
 
-            setTeachers(toList(teacherRes).map(normalizeTeacher).filter((t) => t.tid > 0));
-            setTutors(toList(tutorRes).map(normalizeTutor).filter((t) => t.id > 0));
+            const rawTeachers = toList(teacherRes);
+            const teacherList = [];
+            for (let i = 0; i < rawTeachers.length; i += 1) {
+                const teacher = normalizeTeacher(rawTeachers[i]);
+                if (teacher.tid > 0) {
+                    teacherList.push(teacher);
+                }
+            }
+
+            const rawTutors = toList(tutorRes);
+            const tutorList = [];
+            for (let i = 0; i < rawTutors.length; i += 1) {
+                const tutor = normalizeTutor(rawTutors[i]);
+                if (tutor.id > 0) {
+                    tutorList.push(tutor);
+                }
+            }
+
+            setTeachers(teacherList);
+            setTutors(tutorList);
         } catch (error) {
             Alert.alert('Error', extractApiError(error, 'Could not load teachers or tutors.'));
         } finally {
@@ -77,45 +103,91 @@ export default function TutorRegisterScreen({ navigation }) {
         loadAll();
     }, [loadAll]);
 
-    const existingTutorEmails = useMemo(
-        () => new Set(tutors.map((t) => t.email.toLowerCase()).filter(Boolean)),
-        [tutors]
-    );
+    // ─── Lookup list & search filter ──────────────────────────────────────────
+    const existingTutorEmails = [];
+    for (let i = 0; i < tutors.length; i += 1) {
+        const tutorEmail = tutors[i].email.toLowerCase();
+        if (tutorEmail && !existingTutorEmails.includes(tutorEmail)) {
+            existingTutorEmails.push(tutorEmail);
+        }
+    }
 
-    const isSelectedAlreadyTutor = useMemo(() => {
-        if (!selectedTeacher?.email) return false;
-        return existingTutorEmails.has(selectedTeacher.email.toLowerCase());
-    }, [selectedTeacher, existingTutorEmails]);
+    let isSelectedAlreadyTutor = false;
+    if (selectedTeacher && selectedTeacher.email) {
+        isSelectedAlreadyTutor = existingTutorEmails.includes(selectedTeacher.email.toLowerCase());
+    }
 
-    const filteredTutors = useMemo(() => {
+    function getFilteredTutors() {
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return tutors;
+        if (!q) {
+            return tutors;
+        }
         return tutors.filter(
             (t) =>
                 t.name.toLowerCase().includes(q) ||
                 t.email.toLowerCase().includes(q) ||
                 t.phoneNumber.toLowerCase().includes(q)
         );
-    }, [tutors, searchQuery]);
+    }
 
-    const resetForm = () => {
+    const filteredTutors = getFilteredTutors();
+
+    // ─── Form & button handlers ───────────────────────────────────────────────
+    function handleGoBack() {
+        navigation?.goBack?.();
+    }
+
+    function handleSelectExistingTab() {
+        setMode('existing');
+    }
+
+    function handleSelectNewTab() {
+        setMode('new');
+    }
+
+    function handleSelectListTab() {
+        setMode('list');
+    }
+
+    function handleRefresh() {
+        loadAll(true);
+    }
+
+    function handleOpenTeacherPicker() {
+        setShowTeacherPicker(true);
+    }
+
+    function handleCloseTeacherPicker() {
+        setShowTeacherPicker(false);
+    }
+
+    function handleSelectTeacher(item) {
+        setSelectedTeacher(item);
+        setShowTeacherPicker(false);
+    }
+
+    function handleTogglePassword() {
+        setShowPassword((prev) => !prev);
+    }
+
+    function resetForm() {
         setEditingTutor(null);
         setName('');
         setPhoneNumber('');
         setEmail('');
         setPassword('');
-    };
+    }
 
-    const startEdit = (tutor) => {
+    function startEdit(tutor) {
         setEditingTutor(tutor);
         setName(tutor.name);
         setPhoneNumber(tutor.phoneNumber);
         setEmail(tutor.email);
         setPassword('');
         setMode('new');
-    };
+    }
 
-    const handleAddExistingTeacher = async () => {
+    async function handleAddExistingTeacher() {
         if (!selectedTeacher) {
             Alert.alert('Select Teacher', 'Please select an existing school teacher first.');
             return;
@@ -137,9 +209,9 @@ export default function TutorRegisterScreen({ navigation }) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleSaveTutor = async () => {
+    async function handleSaveTutor() {
         if (!name.trim() || !phoneNumber.trim() || !email.trim()) {
             Alert.alert('Validation Error', 'Name, phone number, and email are required.');
             return;
@@ -188,9 +260,9 @@ export default function TutorRegisterScreen({ navigation }) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleDelete = (tutor) => {
+    function handleDelete(tutor) {
         Alert.alert(
             'Delete Tutor',
             `Are you sure you want to delete "${tutor.name}"?`,
@@ -218,61 +290,77 @@ export default function TutorRegisterScreen({ navigation }) {
                 },
             ]
         );
-    };
+    }
 
-    return (
-        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack?.()} style={styles.backBtn}>
-                    <Text style={styles.backArrow}>←</Text>
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Manage Tutors</Text>
-                <View style={styles.headerSpacer} />
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function getTeacherDropdownText() {
+        if (loadingData) {
+            return 'Loading teachers...';
+        }
+        if (selectedTeacher) {
+            return selectedTeacher.tname;
+        }
+        return 'Choose an existing teacher';
+    }
+
+    function getTeacherSubtitle(item) {
+        const parts = [];
+        if (item.email) parts.push(item.email);
+        if (item.phoneno) parts.push(item.phoneno);
+        return parts.join(' • ');
+    }
+
+    function getTeacherBadge(item) {
+        if (item.email && existingTutorEmails.includes(item.email.toLowerCase())) {
+            return 'Already Tutor';
+        }
+        return null;
+    }
+
+    function renderTutorItem({ item }) {
+        return (
+            <View style={styles.card}>
+                <View style={styles.cardInfo}>
+                    <Text style={styles.cardTitle}>{item.name}</Text>
+                    <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
+                    {item.phoneNumber ? (
+                        <Text style={styles.cardSub}>{item.phoneNumber}</Text>
+                    ) : null}
+                </View>
+                <View style={styles.cardActions}>
+                    <TouchableOpacity
+                        style={styles.editBtn}
+                        onPress={() => startEdit(item)}
+                    >
+                        <Text style={styles.editBtnText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={() => handleDelete(item)}
+                    >
+                        <Text style={styles.deleteBtnText}>Delete</Text>
+                    </TouchableOpacity>
+                </View>
             </View>
+        );
+    }
 
-            <View style={styles.tabRow}>
-                <TouchableOpacity
-                    style={[styles.tabBtn, mode === 'existing' && styles.tabBtnActive]}
-                    onPress={() => setMode('existing')}
-                >
-                    <Text style={[styles.tabText, mode === 'existing' && styles.tabTextActive]}>
-                        From Teacher
-                    </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.tabBtn, mode === 'new' && styles.tabBtnActive]}
-                    onPress={() => setMode('new')}
-                >
-                    <Text style={[styles.tabText, mode === 'new' && styles.tabTextActive]}>
-                        {isEditing ? 'Edit Tutor' : '+ New Tutor'}
-                    </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={[styles.tabBtn, mode === 'list' && styles.tabBtnActive]}
-                    onPress={() => setMode('list')}
-                >
-                    <Text style={[styles.tabText, mode === 'list' && styles.tabTextActive]}>
-                        All ({tutors.length})
-                    </Text>
-                </TouchableOpacity>
-            </View>
+    function renderTabContent() {
+        if (mode === 'existing') {
+            const disableAddTeacher = saving || !selectedTeacher || isSelectedAlreadyTutor;
 
-            {mode === 'existing' ? (
+            return (
                 <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
                     <Text style={styles.sectionTitle}>Add Existing School Teacher as Tutor</Text>
 
                     <Text style={styles.label}>Select School Teacher</Text>
                     <TouchableOpacity
                         style={styles.dropdown}
-                        onPress={() => setShowTeacherPicker(true)}
+                        onPress={handleOpenTeacherPicker}
                         disabled={loadingData}
                     >
                         <Text style={selectedTeacher ? styles.dropdownText : styles.dropdownPlaceholder}>
-                            {loadingData
-                                ? 'Loading teachers...'
-                                : selectedTeacher
-                                    ? selectedTeacher.tname
-                                    : 'Choose an existing teacher'}
+                            {getTeacherDropdownText()}
                         </Text>
                         <Text style={styles.dropdownArrow}>▼</Text>
                     </TouchableOpacity>
@@ -289,12 +377,9 @@ export default function TutorRegisterScreen({ navigation }) {
                     ) : null}
 
                     <TouchableOpacity
-                        style={[
-                            styles.saveBtn,
-                            (saving || !selectedTeacher || isSelectedAlreadyTutor) && styles.disabledBtn,
-                        ]}
+                        style={[styles.saveBtn, disableAddTeacher && styles.disabledBtn]}
                         onPress={handleAddExistingTeacher}
-                        disabled={saving || !selectedTeacher || isSelectedAlreadyTutor}
+                        disabled={disableAddTeacher}
                     >
                         {saving ? (
                             <ActivityIndicator color="#FFFFFF" />
@@ -303,7 +388,11 @@ export default function TutorRegisterScreen({ navigation }) {
                         )}
                     </TouchableOpacity>
                 </ScrollView>
-            ) : mode === 'new' ? (
+            );
+        }
+
+        if (mode === 'new') {
+            return (
                 <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
                     <View style={styles.formHeaderRow}>
                         <Text style={styles.sectionTitle}>
@@ -361,7 +450,7 @@ export default function TutorRegisterScreen({ navigation }) {
                             secureTextEntry={!showPassword}
                             autoCapitalize="none"
                         />
-                        <TouchableOpacity onPress={() => setShowPassword((prev) => !prev)}>
+                        <TouchableOpacity onPress={handleTogglePassword}>
                             <Text style={styles.showText}>{showPassword ? 'Hide' : 'Show'}</Text>
                         </TouchableOpacity>
                     </View>
@@ -380,58 +469,79 @@ export default function TutorRegisterScreen({ navigation }) {
                         )}
                     </TouchableOpacity>
                 </ScrollView>
-            ) : (
-                <View style={styles.listWrap}>
-                    <TextInput
-                        style={styles.searchInput}
-                        placeholder="Search by name, email, or phone..."
-                        placeholderTextColor={PRINCIPAL_COLORS.textLight}
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                    />
+            );
+        }
 
-                    {loadingData ? (
-                        <ActivityIndicator size="large" color={PRINCIPAL_COLORS.blue} style={styles.loader} />
-                    ) : (
-                        <FlatList
-                            data={filteredTutors}
-                            keyExtractor={(item) => String(item.id)}
-                            refreshControl={
-                                <RefreshControl refreshing={refreshing} onRefresh={() => loadAll(true)} />
-                            }
-                            ListEmptyComponent={
-                                <Text style={styles.emptyText}>No tutors found.</Text>
-                            }
-                            contentContainerStyle={styles.listContent}
-                            renderItem={({ item }) => (
-                                <View style={styles.card}>
-                                    <View style={styles.cardInfo}>
-                                        <Text style={styles.cardTitle}>{item.name}</Text>
-                                        <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
-                                        {item.phoneNumber ? (
-                                            <Text style={styles.cardSub}>{item.phoneNumber}</Text>
-                                        ) : null}
-                                    </View>
-                                    <View style={styles.cardActions}>
-                                        <TouchableOpacity
-                                            style={styles.editBtn}
-                                            onPress={() => startEdit(item)}
-                                        >
-                                            <Text style={styles.editBtnText}>Edit</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.deleteBtn}
-                                            onPress={() => handleDelete(item)}
-                                        >
-                                            <Text style={styles.deleteBtnText}>Delete</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-                            )}
-                        />
-                    )}
-                </View>
-            )}
+        return (
+            <View style={styles.listWrap}>
+                <TextInput
+                    style={styles.searchInput}
+                    placeholder="Search by name, email, or phone..."
+                    placeholderTextColor={PRINCIPAL_COLORS.textLight}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                />
+
+                {loadingData ? (
+                    <ActivityIndicator size="large" color={PRINCIPAL_COLORS.blue} style={styles.loader} />
+                ) : (
+                    <FlatList
+                        data={filteredTutors}
+                        keyExtractor={(item) => String(item.id)}
+                        refreshControl={
+                            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+                        }
+                        ListEmptyComponent={
+                            <Text style={styles.emptyText}>No tutors found.</Text>
+                        }
+                        contentContainerStyle={styles.listContent}
+                        renderItem={renderTutorItem}
+                    />
+                )}
+            </View>
+        );
+    }
+
+    return (
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+            {/* Header */}
+            <View style={styles.header}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
+                    <Text style={styles.backArrow}>←</Text>
+                </TouchableOpacity>
+                <Text style={styles.headerTitle}>Manage Tutors</Text>
+                <View style={styles.headerSpacer} />
+            </View>
+
+            {/* Tabs */}
+            <View style={styles.tabRow}>
+                <TouchableOpacity
+                    style={[styles.tabBtn, mode === 'existing' && styles.tabBtnActive]}
+                    onPress={handleSelectExistingTab}
+                >
+                    <Text style={[styles.tabText, mode === 'existing' && styles.tabTextActive]}>
+                        From Teacher
+                    </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.tabBtn, mode === 'new' && styles.tabBtnActive]}
+                    onPress={handleSelectNewTab}
+                >
+                    <Text style={[styles.tabText, mode === 'new' && styles.tabTextActive]}>
+                        {isEditing ? 'Edit Tutor' : '+ New Tutor'}
+                    </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.tabBtn, mode === 'list' && styles.tabBtnActive]}
+                    onPress={handleSelectListTab}
+                >
+                    <Text style={[styles.tabText, mode === 'list' && styles.tabTextActive]}>
+                        All ({tutors.length})
+                    </Text>
+                </TouchableOpacity>
+            </View>
+
+            {renderTabContent()}
 
             <PickerModal
                 visible={showTeacherPicker}
@@ -439,18 +549,11 @@ export default function TutorRegisterScreen({ navigation }) {
                 items={teachers}
                 keyExtractor={(item) => String(item.tid)}
                 getLabel={(item) => item.tname}
-                getSubtitle={(item) => [item.email, item.phoneno].filter(Boolean).join(' • ')}
-                getBadge={(item) =>
-                    item.email && existingTutorEmails.has(item.email.toLowerCase())
-                        ? 'Already Tutor'
-                        : null
-                }
+                getSubtitle={getTeacherSubtitle}
+                getBadge={getTeacherBadge}
                 emptyText="No school teachers found."
-                onSelect={(item) => {
-                    setSelectedTeacher(item);
-                    setShowTeacherPicker(false);
-                }}
-                onClose={() => setShowTeacherPicker(false)}
+                onSelect={handleSelectTeacher}
+                onClose={handleCloseTeacherPicker}
             />
         </SafeAreaView>
     );

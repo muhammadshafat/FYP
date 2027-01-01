@@ -21,7 +21,20 @@ export default function PrincipalRegisterScreen({ navigation }) {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const handleRegister = async () => {
+  function handleGoBack() {
+    navigation.goBack();
+  }
+
+  function toggleShowPassword() {
+    setShowPassword(!showPassword);
+  }
+
+  let passwordToggleText = 'Show';
+  if (showPassword) {
+    passwordToggleText = 'Hide';
+  }
+
+  async function handleRegister() {
     if (!name.trim() || !email.trim() || !password || !school.trim()) {
       Alert.alert('Validation Error', 'Please fill in all fields.');
       return;
@@ -45,7 +58,7 @@ export default function PrincipalRegisterScreen({ navigation }) {
     const payload = {
       pname: name.trim(),
       email: email.trim().toLowerCase(),
-      password,
+      password: password,
       school: school.trim(),
     };
 
@@ -55,21 +68,25 @@ export default function PrincipalRegisterScreen({ navigation }) {
       const response = await registerPrincipal(payload);
 
       Alert.alert('Success', 'Principal account created successfully.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
+        { text: 'OK', onPress: handleGoBack },
       ]);
     } catch (error) {
-  console.log('Message:', error.message);
-  console.log('Status:', error?.response?.status);
-  console.log('Server data:', error?.response?.data);
+      console.log('Message:', error.message);
+      console.log('Status:', error?.response?.status);
+      console.log('Server data:', error?.response?.data);
 
-  Alert.alert(
-    'Registration Failed',
-    error?.response?.data?.message || error.message || 'Please try again.'
-  );
-} finally {
+      let errorMessage = 'Please try again.';
+      if (error?.response?.data?.message) {
+        errorMessage = error.response.data.message;
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+
+      Alert.alert('Registration Failed', errorMessage);
+    } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -83,7 +100,7 @@ export default function PrincipalRegisterScreen({ navigation }) {
         {/* Header */}
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
         >
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
@@ -143,9 +160,9 @@ export default function PrincipalRegisterScreen({ navigation }) {
               returnKeyType="next"
             />
 
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
+            <TouchableOpacity onPress={toggleShowPassword}>
               <Text style={styles.showPasswordText}>
-                {showPassword ? 'Hide' : 'Show'}
+                {passwordToggleText}
               </Text>
             </TouchableOpacity>
           </View>
@@ -182,7 +199,7 @@ export default function PrincipalRegisterScreen({ navigation }) {
         {/* Login Link */}
         <TouchableOpacity
           style={styles.loginLink}
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
         >
           <Text style={styles.loginText}>
             Already have an account? <Text style={styles.loginBold}>Login</Text>

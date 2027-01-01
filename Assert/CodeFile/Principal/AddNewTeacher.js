@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -31,29 +31,37 @@ import {
     toList,
 } from './principalHelpers';
 
+// ─── Constants & Validation helpers ───────────────────────────────────────────
 const MAX_EMAIL_LENGTH = 100;
 const MAX_PHONE_DIGITS = 14;
 
-const normalizeName = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
-const normalizePhone = (value) => {
-    let text = String(value ?? '').trim();
+function normalizeName(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).trim().replace(/\s+/g, ' ');
+}
+
+function normalizePhone(value) {
+    if (value === null || value === undefined) return '';
+    let text = String(value).trim();
     if (text === '') return '';
     text = text.replace(/[\s\-().]/g, '');
-    if (text.startsWith('00')) text = '+' + text.slice(2);
+    if (text.startsWith('00')) {
+        text = '+' + text.slice(2);
+    }
     return text;
-};
+}
 
-const getNameError = (value) => {
+function getNameError(value) {
     const name = normalizeName(value);
     if (name === '') return "Please enter the teacher's full name.";
     if (name.length < 2) return 'Name is too short.';
     if (name.length > 100) return 'Name must be 100 characters or fewer.';
     if (/\d/.test(name)) return 'Name cannot contain numbers.';
     return '';
-};
+}
 
-const getEmailError = (value) => {
-    const text = String(value ?? '').trim();
+function getEmailError(value) {
+    const text = value === null || value === undefined ? '' : String(value).trim();
     if (text === '') return 'Please enter an email address.';
     if (text.length > MAX_EMAIL_LENGTH) {
         return `Email must be ${MAX_EMAIL_LENGTH} characters or fewer.`;
@@ -62,28 +70,32 @@ const getEmailError = (value) => {
         return 'Please enter a valid email address.';
     }
     return '';
-};
+}
 
-const getPhoneError = (value) => {
+function getPhoneError(value) {
     const phone = normalizePhone(value);
     if (phone === '') return '';
     if (!/^\+?[1-9]\d{7,14}$/.test(phone)) {
         return `Enter a valid phone number (8-${MAX_PHONE_DIGITS} digits, optional +).`;
     }
     return '';
-};
+}
 
-const getPasswordError = (value, isEditing) => {
-    const pwd = String(value ?? '');
+function getPasswordError(value, isEditing) {
+    const pwd = value === null || value === undefined ? '' : String(value);
     if (isEditing && pwd === '') return '';
     if (pwd.length < 6) return 'Password must be at least 6 characters.';
     return '';
-};
+}
 
 export default function AddNewTeacherScreen(props) {
     const hookNav = useNavigation();
-    const navigation = props.navigation ?? hookNav;
+    let navigation = props.navigation;
+    if (navigation === null || navigation === undefined) {
+        navigation = hookNav;
+    }
 
+    // ─── State variables ──────────────────────────────────────────────────────
     const [mode, setMode] = useState('form'); // 'form' | 'list'
     const [teachers, setTeachers] = useState([]);
     const [classes, setClasses] = useState([]);
@@ -104,22 +116,41 @@ export default function AddNewTeacherScreen(props) {
 
     const isEditing = editingTeacher !== null;
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadAll = useCallback(async (isRefresh = false) => {
         try {
-            if (isRefresh) setRefreshing(true);
-            else setLoadingData(true);
+            if (isRefresh) {
+                setRefreshing(true);
+            } else {
+                setLoadingData(true);
+            }
 
-            const [teacherRes, classRes] = await Promise.all([
+            const results = await Promise.all([
                 getAllTeachers(),
                 getAllClasses(),
             ]);
+            const teacherRes = results[0];
+            const classRes = results[1];
 
-            const classList = sortClasses(
-                toList(classRes).map(normalizeClass).filter((c) => c.cid > 0)
-            );
-            const teacherList = toList(teacherRes)
-                .map(normalizeTeacher)
-                .filter((t) => t.tid > 0);
+            const rawClasses = toList(classRes);
+            const normalizedClasses = [];
+            for (let i = 0; i < rawClasses.length; i += 1) {
+                const cls = normalizeClass(rawClasses[i]);
+                if (cls.cid > 0) {
+                    normalizedClasses.push(cls);
+                }
+            }
+            const classList = sortClasses(normalizedClasses);
+
+            const rawTeachers = toList(teacherRes);
+            const teacherList = [];
+            for (let i = 0; i < rawTeachers.length; i += 1) {
+                const teacher = normalizeTeacher(rawTeachers[i]);
+                if (teacher.tid > 0) {
+                    teacherList.push(teacher);
+                }
+            }
 
             setClasses(classList);
             setTeachers(teacherList);
@@ -135,26 +166,63 @@ export default function AddNewTeacherScreen(props) {
         loadAll();
     }, [loadAll]);
 
-    const classLabelMap = useMemo(() => {
-        const map = {};
-        classes.forEach((c) => {
-            map[c.cid] = formatClassLabel(c);
-        });
-        return map;
-    }, [classes]);
+    // ─── Lookup object & search filter ────────────────────────────────────────
+    const classLabelMap = {};
+    for (let i = 0; i < classes.length; i += 1) {
+        const c = classes[i];
+        classLabelMap[c.cid] = formatClassLabel(c);
+    }
 
-    const filteredTeachers = useMemo(() => {
+    function getFilteredTeachers() {
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return teachers;
+        if (!q) {
+            return teachers;
+        }
         return teachers.filter(
             (t) =>
                 t.tname.toLowerCase().includes(q) ||
                 t.email.toLowerCase().includes(q) ||
                 t.phoneno.toLowerCase().includes(q)
         );
-    }, [teachers, searchQuery]);
+    }
 
-    const resetForm = () => {
+    const filteredTeachers = getFilteredTeachers();
+
+    // ─── Form & button handlers ───────────────────────────────────────────────
+    function handleGoBack() {
+        navigation?.goBack?.();
+    }
+
+    function handleSelectFormTab() {
+        setMode('form');
+    }
+
+    function handleSelectListTab() {
+        setMode('list');
+    }
+
+    function handleRefresh() {
+        loadAll(true);
+    }
+
+    function handleOpenClassPicker() {
+        setShowClassPicker(true);
+    }
+
+    function handleCloseClassPicker() {
+        setShowClassPicker(false);
+    }
+
+    function handleSelectClass(item) {
+        setSelectedClass(item);
+        setShowClassPicker(false);
+    }
+
+    function handleClearClass() {
+        setSelectedClass(null);
+    }
+
+    function resetForm() {
         setEditingTeacher(null);
         setTname('');
         setEmail('');
@@ -162,9 +230,9 @@ export default function AddNewTeacherScreen(props) {
         setPassword('');
         setSelectedClass(null);
         setErrors({ tname: '', email: '', phoneno: '', password: '' });
-    };
+    }
 
-    const startEdit = (teacher) => {
+    function startEdit(teacher) {
         setEditingTeacher(teacher);
         setTname(teacher.tname);
         setEmail(teacher.email);
@@ -174,17 +242,35 @@ export default function AddNewTeacherScreen(props) {
         setSelectedClass(cls);
         setErrors({ tname: '', email: '', phoneno: '', password: '' });
         setMode('form');
-    };
+    }
 
-    const setFieldError = (field, message) =>
-        setErrors((prev) => ({ ...prev, [field]: message }));
+    function clearFieldError(field) {
+        if (errors[field]) {
+            setErrors((prev) => ({ ...prev, [field]: '' }));
+        }
+    }
 
-    const handleChange = (field, setter) => (text) => {
-        setter(text);
-        if (errors[field]) setFieldError(field, '');
-    };
+    function handleNameChange(text) {
+        setTname(text);
+        clearFieldError('tname');
+    }
 
-    const validateForm = () => {
+    function handleEmailChange(text) {
+        setEmail(text);
+        clearFieldError('email');
+    }
+
+    function handlePhoneChange(text) {
+        setPhoneno(text);
+        clearFieldError('phoneno');
+    }
+
+    function handlePasswordChange(text) {
+        setPassword(text);
+        clearFieldError('password');
+    }
+
+    function validateForm() {
         const next = {
             tname: getNameError(tname),
             email: getEmailError(email),
@@ -198,9 +284,9 @@ export default function AddNewTeacherScreen(props) {
             return false;
         }
         return true;
-    };
+    }
 
-    const handleSave = async () => {
+    async function handleSave() {
         if (!validateForm()) return;
 
         setSaving(true);
@@ -233,9 +319,9 @@ export default function AddNewTeacherScreen(props) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleDelete = (teacher) => {
+    function handleDelete(teacher) {
         Alert.alert(
             'Delete Teacher',
             `Are you sure you want to delete "${teacher.tname}"?`,
@@ -263,22 +349,58 @@ export default function AddNewTeacherScreen(props) {
                 },
             ]
         );
-    };
+    }
+
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function renderTeacherItem({ item }) {
+        return (
+            <View style={styles.card}>
+                <View style={styles.cardInfo}>
+                    <Text style={styles.cardTitle}>{item.tname}</Text>
+                    <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
+                    {item.phoneno ? (
+                        <Text style={styles.cardSub}>{item.phoneno}</Text>
+                    ) : null}
+                    {item.cid && classLabelMap[item.cid] ? (
+                        <Text style={styles.cardBadge}>
+                            Class Teacher: {classLabelMap[item.cid]}
+                        </Text>
+                    ) : null}
+                </View>
+                <View style={styles.cardActions}>
+                    <TouchableOpacity
+                        style={styles.editBtn}
+                        onPress={() => startEdit(item)}
+                    >
+                        <Text style={styles.editBtnText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={() => handleDelete(item)}
+                    >
+                        <Text style={styles.deleteBtnText}>Delete</Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        );
+    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+            {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack?.()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backArrow}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Manage Teachers</Text>
                 <View style={styles.headerSpacer} />
             </View>
 
+            {/* Tabs */}
             <View style={styles.tabRow}>
                 <TouchableOpacity
                     style={[styles.tabBtn, mode === 'form' && styles.tabBtnActive]}
-                    onPress={() => setMode('form')}
+                    onPress={handleSelectFormTab}
                 >
                     <Text style={[styles.tabText, mode === 'form' && styles.tabTextActive]}>
                         {isEditing ? 'Edit Teacher' : '+ Add Teacher'}
@@ -286,7 +408,7 @@ export default function AddNewTeacherScreen(props) {
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={[styles.tabBtn, mode === 'list' && styles.tabBtnActive]}
-                    onPress={() => setMode('list')}
+                    onPress={handleSelectListTab}
                 >
                     <Text style={[styles.tabText, mode === 'list' && styles.tabTextActive]}>
                         All Teachers ({teachers.length})
@@ -316,7 +438,7 @@ export default function AddNewTeacherScreen(props) {
                         placeholder="e.g. Ali Ahmed"
                         placeholderTextColor={PRINCIPAL_COLORS.textLight}
                         value={tname}
-                        onChangeText={handleChange('tname', setTname)}
+                        onChangeText={handleNameChange}
                         autoCapitalize="words"
                         maxLength={100}
                     />
@@ -328,7 +450,7 @@ export default function AddNewTeacherScreen(props) {
                         placeholder="e.g. teacher@school.com"
                         placeholderTextColor={PRINCIPAL_COLORS.textLight}
                         value={email}
-                        onChangeText={handleChange('email', setEmail)}
+                        onChangeText={handleEmailChange}
                         keyboardType="email-address"
                         autoCapitalize="none"
                         autoCorrect={false}
@@ -342,7 +464,7 @@ export default function AddNewTeacherScreen(props) {
                         placeholder="+923001234567"
                         placeholderTextColor={PRINCIPAL_COLORS.textLight}
                         value={phoneno}
-                        onChangeText={handleChange('phoneno', setPhoneno)}
+                        onChangeText={handlePhoneChange}
                         keyboardType="phone-pad"
                         maxLength={22}
                     />
@@ -356,7 +478,7 @@ export default function AddNewTeacherScreen(props) {
                         placeholder={isEditing ? 'Leave blank to keep unchanged' : 'Min 6 characters'}
                         placeholderTextColor={PRINCIPAL_COLORS.textLight}
                         value={password}
-                        onChangeText={handleChange('password', setPassword)}
+                        onChangeText={handlePasswordChange}
                         secureTextEntry
                         autoCapitalize="none"
                     />
@@ -365,7 +487,7 @@ export default function AddNewTeacherScreen(props) {
                     <Text style={styles.label}>Class Teacher Of (optional)</Text>
                     <TouchableOpacity
                         style={styles.dropdown}
-                        onPress={() => setShowClassPicker(true)}
+                        onPress={handleOpenClassPicker}
                     >
                         <Text style={selectedClass ? styles.dropdownText : styles.dropdownPlaceholder}>
                             {selectedClass ? formatClassLabel(selectedClass) : 'None selected'}
@@ -373,7 +495,7 @@ export default function AddNewTeacherScreen(props) {
                         <Text style={styles.dropdownArrow}>▼</Text>
                     </TouchableOpacity>
                     {selectedClass ? (
-                        <TouchableOpacity onPress={() => setSelectedClass(null)}>
+                        <TouchableOpacity onPress={handleClearClass}>
                             <Text style={styles.clearLink}>Clear assigned class</Text>
                         </TouchableOpacity>
                     ) : null}
@@ -409,42 +531,13 @@ export default function AddNewTeacherScreen(props) {
                             data={filteredTeachers}
                             keyExtractor={(item) => String(item.tid)}
                             refreshControl={
-                                <RefreshControl refreshing={refreshing} onRefresh={() => loadAll(true)} />
+                                <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
                             }
                             ListEmptyComponent={
                                 <Text style={styles.emptyText}>No teachers found.</Text>
                             }
                             contentContainerStyle={styles.listContent}
-                            renderItem={({ item }) => (
-                                <View style={styles.card}>
-                                    <View style={styles.cardInfo}>
-                                        <Text style={styles.cardTitle}>{item.tname}</Text>
-                                        <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
-                                        {item.phoneno ? (
-                                            <Text style={styles.cardSub}>{item.phoneno}</Text>
-                                        ) : null}
-                                        {item.cid && classLabelMap[item.cid] ? (
-                                            <Text style={styles.cardBadge}>
-                                                Class Teacher: {classLabelMap[item.cid]}
-                                            </Text>
-                                        ) : null}
-                                    </View>
-                                    <View style={styles.cardActions}>
-                                        <TouchableOpacity
-                                            style={styles.editBtn}
-                                            onPress={() => startEdit(item)}
-                                        >
-                                            <Text style={styles.editBtnText}>Edit</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.deleteBtn}
-                                            onPress={() => handleDelete(item)}
-                                        >
-                                            <Text style={styles.deleteBtnText}>Delete</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-                            )}
+                            renderItem={renderTeacherItem}
                         />
                     )}
                 </View>
@@ -457,11 +550,8 @@ export default function AddNewTeacherScreen(props) {
                 keyExtractor={(item) => String(item.cid)}
                 getLabel={(item) => formatClassLabel(item)}
                 emptyText="No classes found."
-                onSelect={(item) => {
-                    setSelectedClass(item);
-                    setShowClassPicker(false);
-                }}
-                onClose={() => setShowClassPicker(false)}
+                onSelect={handleSelectClass}
+                onClose={handleCloseClassPicker}
             />
         </SafeAreaView>
     );

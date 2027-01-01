@@ -69,14 +69,19 @@ export default function LoginScreen({ navigation }) {
   const scrollViewRef = useRef(null);
   const passwordInputRef = useRef(null);
 
-  const scrollToForm = () => {
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
+  // Wait briefly for the keyboard, then scroll down to the form
+  function scrollToForm() {
+    setTimeout(function () {
+      if (scrollViewRef.current) {
+        scrollViewRef.current.scrollToEnd({ animated: true });
+      }
     }, 120);
-  };
+  }
 
-  const handleLogin = async () => {
-    if (loading) return;
+  async function handleLogin() {
+    if (loading) {
+      return;
+    }
 
     if (!username.trim()) {
       Alert.alert('Missing Username', 'Please enter your username or email.');
@@ -90,7 +95,7 @@ export default function LoginScreen({ navigation }) {
 
     const data = {
       emailOrName: username.trim(),
-      password,
+      password: password,
     };
 
     try {
@@ -100,6 +105,7 @@ export default function LoginScreen({ navigation }) {
       let dashboard;
       let paramName;
 
+      // Call the login API matching the selected role
       if (selectedRole === 'teacher') {
         response = await loginTeacher(data);
         userData = response?.data?.data || response?.data;
@@ -123,38 +129,125 @@ export default function LoginScreen({ navigation }) {
       }
 
       if (userData && dashboard) {
-        navigation.replace(dashboard, {
-          [paramName]: userData,
-        });
+        const params = {};
+        params[paramName] = userData;
+        navigation.replace(dashboard, params);
       } else {
         Alert.alert('Login Failed', 'Invalid login or user data not found.');
       }
     } catch (error) {
-      const serverMsg =
-        error?.response?.data?.message ||
-        (typeof error?.response?.data === 'string' ? error.response.data : '');
-      Alert.alert(
-        'Login Failed',
-        serverMsg || 'Please check your credentials and connection.'
-      );
+      const responseData = error?.response?.data;
+      let serverMsg = '';
+      if (responseData && responseData.message) {
+        serverMsg = responseData.message;
+      } else if (typeof responseData === 'string') {
+        serverMsg = responseData;
+      }
+
+      let errorMessage = 'Please check your credentials and connection.';
+      if (serverMsg) {
+        errorMessage = serverMsg;
+      }
+
+      Alert.alert('Login Failed', errorMessage);
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  const handleRegister = () => {
+  function handleRegister() {
     if (selectedRole === 'principal') {
       navigation.navigate('registerprincipal');
     } else if (selectedRole === 'Tutor') {
       navigation.navigate('TutorRegister');
     }
-  };
+  }
 
-  const handleForgotPassword = () => {
+  function handleForgotPassword() {
     Alert.alert('Forgot Password', 'Please contact your school administrator.');
-  };
+  }
+
+  function handleUsernameFocus() {
+    setUsernameFocused(true);
+    scrollToForm();
+  }
+
+  function handleUsernameBlur() {
+    setUsernameFocused(false);
+  }
+
+  function focusPasswordInput() {
+    if (passwordInputRef.current) {
+      passwordInputRef.current.focus();
+    }
+  }
+
+  function handlePasswordFocus() {
+    setPasswordFocused(true);
+    scrollToForm();
+  }
+
+  function handlePasswordBlur() {
+    setPasswordFocused(false);
+  }
+
+  function toggleShowPassword() {
+    setShowPassword(function (prev) {
+      return !prev;
+    });
+  }
 
   const canRegister = selectedRole === 'principal' || selectedRole === 'Tutor';
+  let registerRoleLabel = 'Tutor';
+  if (selectedRole === 'principal') {
+    registerRoleLabel = 'Principal';
+  }
+  let passwordToggleText = 'Show';
+  if (showPassword) {
+    passwordToggleText = 'Hide';
+  }
+  let keyboardBehavior = 'height';
+  if (Platform.OS === 'ios') {
+    keyboardBehavior = 'padding';
+  }
+
+  // Render one role card inside the 2x2 role selector grid
+  function renderRoleCard(role) {
+    const isSelected = selectedRole === role.id;
+    return (
+      <TouchableOpacity
+        key={role.id}
+        style={[
+          styles.roleCard,
+          isSelected && styles.roleCardActive,
+        ]}
+        onPress={function () {
+          setSelectedRole(role.id);
+        }}
+        activeOpacity={0.8}
+      >
+        <View
+          style={[
+            styles.roleIconBox,
+            isSelected && styles.roleIconBoxActive,
+          ]}
+        >
+          <Text style={styles.roleEmoji}>{role.icon}</Text>
+        </View>
+        <Text
+          style={[
+            styles.roleLabel,
+            isSelected && styles.roleLabelActive,
+          ]}
+        >
+          {role.label}
+        </Text>
+        <Text style={styles.roleDesc} numberOfLines={1}>
+          {role.description}
+        </Text>
+      </TouchableOpacity>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -162,7 +255,7 @@ export default function LoginScreen({ navigation }) {
 
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={keyboardBehavior}
       >
         <ScrollView
           ref={scrollViewRef}
@@ -183,41 +276,7 @@ export default function LoginScreen({ navigation }) {
           <View style={styles.rolesSection}>
             <Text style={styles.sectionLabel}>Select Role</Text>
             <View style={styles.rolesGrid}>
-              {ROLES.map((role) => {
-                const isSelected = selectedRole === role.id;
-                return (
-                  <TouchableOpacity
-                    key={role.id}
-                    style={[
-                      styles.roleCard,
-                      isSelected && styles.roleCardActive,
-                    ]}
-                    onPress={() => setSelectedRole(role.id)}
-                    activeOpacity={0.8}
-                  >
-                    <View
-                      style={[
-                        styles.roleIconBox,
-                        isSelected && styles.roleIconBoxActive,
-                      ]}
-                    >
-                      <Text style={styles.roleEmoji}>{role.icon}</Text>
-                    </View>
-                    <Text
-                      style={[
-                        styles.roleLabel,
-                        isSelected && styles.roleLabelActive,
-                      ]}
-                      
-                    >
-                      {role.label}
-                    </Text>
-                    <Text style={styles.roleDesc} numberOfLines={1}>
-                      {role.description}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+              {ROLES.map(renderRoleCard)}
             </View>
           </View>
 
@@ -238,15 +297,12 @@ export default function LoginScreen({ navigation }) {
                   placeholderTextColor="#94A3B8"
                   value={username}
                   onChangeText={setUsername}
-                  onFocus={() => {
-                    setUsernameFocused(true);
-                    scrollToForm();
-                  }}
-                  onBlur={() => setUsernameFocused(false)}
+                  onFocus={handleUsernameFocus}
+                  onBlur={handleUsernameBlur}
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="next"
-                  onSubmitEditing={() => passwordInputRef.current?.focus()}
+                  onSubmitEditing={focusPasswordInput}
                   blurOnSubmit={false}
                 />
               </View>
@@ -269,21 +325,18 @@ export default function LoginScreen({ navigation }) {
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry={!showPassword}
-                  onFocus={() => {
-                    setPasswordFocused(true);
-                    scrollToForm();
-                  }}
-                  onBlur={() => setPasswordFocused(false)}
+                  onFocus={handlePasswordFocus}
+                  onBlur={handlePasswordBlur}
                   returnKeyType="done"
                   onSubmitEditing={handleLogin}
                 />
                 <TouchableOpacity
-                  onPress={() => setShowPassword((prev) => !prev)}
+                  onPress={toggleShowPassword}
                   style={styles.eyeBtn}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                   <Text style={styles.eyeText}>
-                    {showPassword ? 'Hide' : 'Show'}
+                    {passwordToggleText}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -320,7 +373,7 @@ export default function LoginScreen({ navigation }) {
               activeOpacity={0.85}
             >
               <Text style={styles.registerBtnText}>
-                Create {selectedRole === 'principal' ? 'Principal' : 'Tutor'} Account
+                Create {registerRoleLabel} Account
               </Text>
             </TouchableOpacity>
           ) : null}

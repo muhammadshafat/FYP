@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -27,7 +27,19 @@ import {
     toList,
 } from './principalHelpers';
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
 export default function ClassTeacherView() {
+    // ─── State variables ──────────────────────────────────────────────────────
     const [classes, setClasses] = useState([]);
     const [teachers, setTeachers] = useState([]);
     const [pending, setPending] = useState({}); // { [cid]: teacherObj }
@@ -38,42 +50,57 @@ export default function ClassTeacherView() {
     const [searchQuery, setSearchQuery] = useState('');
     const [pickerClass, setPickerClass] = useState(null);
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadData = useCallback(async (isRefresh = false) => {
-        if (isRefresh) setRefreshing(true);
-        else setLoading(true);
+        if (isRefresh) {
+            setRefreshing(true);
+        } else {
+            setLoading(true);
+        }
         setError('');
 
         try {
-            const [classRes, teacherRes] = await Promise.all([
+            const results = await Promise.all([
                 getAllClasses(),
                 getAllTeachers(),
             ]);
+            const classRes = results[0];
+            const teacherRes = results[1];
 
-            const teacherList = toList(teacherRes)
-                .map(normalizeTeacher)
-                .filter((t) => t.tid > 0)
-                .sort((a, b) => a.tname.localeCompare(b.tname));
-
-            const teacherByClassId = new Map();
-            teacherList.forEach((t) => {
-                const classId = Number(t.cid);
-                if (classId > 0 && !teacherByClassId.has(classId)) {
-                    teacherByClassId.set(classId, t);
+            const rawTeachers = toList(teacherRes);
+            const teacherList = [];
+            for (let i = 0; i < rawTeachers.length; i += 1) {
+                const teacher = normalizeTeacher(rawTeachers[i]);
+                if (teacher.tid > 0) {
+                    teacherList.push(teacher);
                 }
-            });
+            }
+            teacherList.sort((a, b) => a.tname.localeCompare(b.tname));
 
-            const classList = sortClasses(
-                toList(classRes)
-                    .map(normalizeClass)
-                    .filter((c) => c.cid > 0)
-                    .map((c) => {
-                        const fallbackTeacher = teacherByClassId.get(c.cid);
-                        const tid = Number(c.tid ?? fallbackTeacher?.tid ?? 0) || null;
-                        const teacherName =
-                            c.teacherName || fallbackTeacher?.tname || null;
-                        return { ...c, tid, teacherName };
-                    })
-            );
+            // Map each class ID to its first assigned teacher using a plain object
+            const teacherByClassId = {};
+            for (let i = 0; i < teacherList.length; i += 1) {
+                const t = teacherList[i];
+                const classId = Number(t.cid);
+                if (classId > 0 && !teacherByClassId[classId]) {
+                    teacherByClassId[classId] = t;
+                }
+            }
+
+            const rawClasses = toList(classRes);
+            const normalizedClasses = [];
+            for (let i = 0; i < rawClasses.length; i += 1) {
+                const c = normalizeClass(rawClasses[i]);
+                if (c.cid > 0) {
+                    const fallbackTeacher = teacherByClassId[c.cid];
+                    const rawTid = firstDefined([c.tid, fallbackTeacher?.tid], 0);
+                    const tid = Number(rawTid) || null;
+                    const teacherName = c.teacherName || fallbackTeacher?.tname || null;
+                    normalizedClasses.push({ ...c, tid, teacherName });
+                }
+            }
+            const classList = sortClasses(normalizedClasses);
 
             setTeachers(teacherList);
             setClasses(classList);
@@ -91,15 +118,18 @@ export default function ClassTeacherView() {
         loadData();
     }, [loadData]);
 
-    const classLabelById = useMemo(() => {
-        const map = new Map();
-        classes.forEach((c) => map.set(c.cid, formatClassLabel(c)));
-        return map;
-    }, [classes]);
+    // ─── Lookup object & search filter ────────────────────────────────────────
+    const classLabelById = {};
+    for (let i = 0; i < classes.length; i += 1) {
+        const c = classes[i];
+        classLabelById[c.cid] = formatClassLabel(c);
+    }
 
-    const filteredClasses = useMemo(() => {
+    function getFilteredClasses() {
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return classes;
+        if (!q) {
+            return classes;
+        }
         return classes.filter((c) => {
             const label = formatClassLabel(c).toLowerCase();
             const currentName = String(c.teacherName || '').toLowerCase();
@@ -110,9 +140,20 @@ export default function ClassTeacherView() {
                 pendingName.includes(q)
             );
         });
-    }, [classes, pending, searchQuery]);
+    }
 
-    const handleSelectTeacher = (teacher) => {
+    const filteredClasses = getFilteredClasses();
+
+    // ─── Selection & save handlers ────────────────────────────────────────────
+    function handleRefresh() {
+        loadData(true);
+    }
+
+    function handleClosePicker() {
+        setPickerClass(null);
+    }
+
+    function handleSelectTeacher(teacher) {
         if (!pickerClass) return;
 
         const targetClass = pickerClass;
@@ -136,34 +177,41 @@ export default function ClassTeacherView() {
         setPending((prev) => {
             const next = { ...prev };
             // One teacher can only be class teacher of a single class at a time
-            Object.keys(next).forEach((cidKey) => {
+            const existingKeys = Object.keys(next);
+            for (let i = 0; i < existingKeys.length; i += 1) {
+                const cidKey = existingKeys[i];
                 if (Number(cidKey) !== targetClass.cid && next[cidKey]?.tid === teacher.tid) {
                     delete next[cidKey];
                 }
-            });
+            }
             next[targetClass.cid] = teacher;
             return next;
         });
-    };
+    }
 
-    const resetPendingForClass = (cid) => {
+    function resetPendingForClass(cid) {
         setPending((prev) => {
             const next = { ...prev };
             delete next[cid];
             return next;
         });
-    };
+    }
 
     const changedEntries = Object.entries(pending);
     const changedCount = changedEntries.length;
 
-    const doSave = async () => {
+    async function doSave() {
         setSaving(true);
         try {
-            const payload = changedEntries.map(([cidStr, teacher]) => ({
-                cid: Number(cidStr),
-                tid: teacher.tid,
-            }));
+            const payload = [];
+            for (let i = 0; i < changedEntries.length; i += 1) {
+                const cidStr = changedEntries[i][0];
+                const teacher = changedEntries[i][1];
+                payload.push({
+                    cid: Number(cidStr),
+                    tid: teacher.tid,
+                });
+            }
 
             await updateClassTeachers(payload);
 
@@ -181,9 +229,9 @@ export default function ClassTeacherView() {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleUpdatePress = () => {
+    function handleUpdatePress() {
         if (saving) return;
 
         if (changedCount === 0) {
@@ -194,14 +242,18 @@ export default function ClassTeacherView() {
             return;
         }
 
-        const summaryLines = changedEntries.map(([cidStr, newTeacher]) => {
+        const summaryLines = [];
+        for (let i = 0; i < changedEntries.length; i += 1) {
+            const cidStr = changedEntries[i][0];
+            const newTeacher = changedEntries[i][1];
             const cls = classes.find((c) => c.cid === Number(cidStr));
             const label = formatClassLabel(cls);
             if (cls?.teacherName) {
-                return `• ${label}: Remove ${cls.teacherName} → Add ${newTeacher.tname}`;
+                summaryLines.push(`• ${label}: Remove ${cls.teacherName} → Add ${newTeacher.tname}`);
+            } else {
+                summaryLines.push(`• ${label}: Add ${newTeacher.tname}`);
             }
-            return `• ${label}: Add ${newTeacher.tname}`;
-        });
+        }
 
         Alert.alert(
             'Update Class Teacher',
@@ -211,24 +263,62 @@ export default function ClassTeacherView() {
                 { text: 'Update', onPress: doSave },
             ]
         );
-    };
+    }
 
-    const getTeacherBadge = useCallback(
-        (teacher) => {
-            const currentCid = Number(teacher.cid);
-            if (currentCid > 0) {
-                const label = classLabelById.get(currentCid);
-                return label ? `Current: ${label}` : 'Assigned';
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function getTeacherBadge(teacher) {
+        const currentCid = Number(teacher.cid);
+        if (currentCid > 0) {
+            const label = classLabelById[currentCid];
+            if (label) {
+                return `Current: ${label}`;
             }
-            return null;
-        },
-        [classLabelById]
-    );
+            return 'Assigned';
+        }
+        return null;
+    }
 
-    const renderClassCard = ({ item }) => {
+    function getTeacherSubtitle(teacher) {
+        return teacher.email || teacher.phoneno || '';
+    }
+
+    function getPickerTitle() {
+        if (pickerClass) {
+            return `Select Class Teacher (${formatClassLabel(pickerClass)})`;
+        }
+        return 'Select Class Teacher';
+    }
+
+    function getEmptyMessage() {
+        if (error) {
+            return error;
+        }
+        if (searchQuery.trim()) {
+            return 'No matching classes found.';
+        }
+        return 'No classes found.';
+    }
+
+    function renderClassCard({ item }) {
         const selectedNew = pending[item.cid];
         const hasChange = Boolean(selectedNew);
         const classLabel = formatClassLabel(item);
+
+        let selectorText = 'Select Class Teacher';
+        if (selectedNew) {
+            selectorText = `New Class Teacher: ${selectedNew.tname}`;
+        } else if (item.teacherName) {
+            selectorText = 'Change Class Teacher';
+        }
+
+        let changeNoteText = '';
+        if (hasChange) {
+            if (item.teacherName) {
+                changeNoteText = `Will add ${selectedNew.tname} and remove previous (${item.teacherName}).`;
+            } else {
+                changeNoteText = `Will add ${selectedNew.tname} as class teacher.`;
+            }
+        }
 
         return (
             <View style={[styles.card, hasChange && styles.cardChanged]}>
@@ -273,28 +363,21 @@ export default function ClassTeacherView() {
                                 : styles.selectorPlaceholder
                         }
                     >
-                        {selectedNew
-                            ? `New Class Teacher: ${selectedNew.tname}`
-                            : item.teacherName
-                                ? 'Change Class Teacher'
-                                : 'Select Class Teacher'}
+                        {selectorText}
                     </Text>
                     <Text style={styles.selectorArrow}>▼</Text>
                 </TouchableOpacity>
 
                 {hasChange ? (
-                    <Text style={styles.changeNote}>
-                        {item.teacherName
-                            ? `Will add ${selectedNew.tname} and remove previous (${item.teacherName}).`
-                            : `Will add ${selectedNew.tname} as class teacher.`}
-                    </Text>
+                    <Text style={styles.changeNote}>{changeNoteText}</Text>
                 ) : null}
             </View>
         );
-    };
+    }
 
     return (
         <View style={styles.container}>
+            {/* Search bar */}
             <View style={styles.searchWrap}>
                 <TextInput
                     style={styles.searchInput}
@@ -306,6 +389,7 @@ export default function ClassTeacherView() {
                 />
             </View>
 
+            {/* Class list */}
             {loading ? (
                 <View style={styles.centerBox}>
                     <ActivityIndicator size="large" color={PRINCIPAL_COLORS.blue} />
@@ -324,22 +408,19 @@ export default function ClassTeacherView() {
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
-                            onRefresh={() => loadData(true)}
+                            onRefresh={handleRefresh}
                             colors={[PRINCIPAL_COLORS.blue]}
                         />
                     }
                     ListEmptyComponent={
                         <View style={styles.emptyBox}>
-                            <Text style={styles.emptyText}>
-                                {error || (searchQuery.trim()
-                                    ? 'No matching classes found.'
-                                    : 'No classes found.')}
-                            </Text>
+                            <Text style={styles.emptyText}>{getEmptyMessage()}</Text>
                         </View>
                     }
                 />
             )}
 
+            {/* Update button footer */}
             <View style={styles.footer}>
                 <TouchableOpacity
                     style={[styles.updateBtn, saving && styles.btnDisabled]}
@@ -360,19 +441,15 @@ export default function ClassTeacherView() {
 
             <PickerModal
                 visible={pickerClass !== null}
-                title={
-                    pickerClass
-                        ? `Select Class Teacher (${formatClassLabel(pickerClass)})`
-                        : 'Select Class Teacher'
-                }
+                title={getPickerTitle()}
                 items={teachers}
                 keyExtractor={(t) => String(t.tid)}
                 getLabel={(t) => t.tname || 'Unnamed Teacher'}
-                getSubtitle={(t) => t.email || t.phoneno || ''}
+                getSubtitle={getTeacherSubtitle}
                 getBadge={getTeacherBadge}
                 emptyText="No teachers found."
                 onSelect={handleSelectTeacher}
-                onClose={() => setPickerClass(null)}
+                onClose={handleClosePicker}
             />
         </View>
     );

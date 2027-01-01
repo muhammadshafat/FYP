@@ -32,7 +32,13 @@ export default function ComplaintDetailScreen({ route, navigation }) {
     const complaint = route?.params?.complaint || DEFAULT_COMPLAINT;
     const [resolved, setResolved] = useState(complaint.status === 'RESOLVED');
 
-    const handleMarkResolved = () => {
+    function handleGoBack() {
+        if (navigation) {
+            navigation.goBack();
+        }
+    }
+
+    function handleMarkResolved() {
         Alert.alert(
             'Mark as Resolved',
             'Are you sure you want to mark this complaint as resolved?',
@@ -41,16 +47,16 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                 {
                     text: 'Confirm',
                     style: 'default',
-                    onPress: () => {
+                    onPress: function () {
                         setResolved(true);
                         // TODO: call your API here
                     },
                 },
             ]
         );
-    };
+    }
 
-    const handleDelete = () => {
+    function handleDelete() {
         Alert.alert(
             'Delete Complaint',
             'Are you sure you want to delete this complaint? This action cannot be undone.',
@@ -59,18 +65,39 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                 {
                     text: 'Delete',
                     style: 'destructive',
-                    onPress: () => {
+                    onPress: function () {
                         // TODO: call delete API then navigate back
-                        navigation?.goBack();
+                        handleGoBack();
                     },
                 },
             ]
         );
-    };
+    }
 
-    const handleMoreOptions = () => {
+    function handleMoreOptions() {
         Alert.alert('Options', 'More options coming soon.');
-    };
+    }
+
+    function renderParagraph(para, idx) {
+        return (
+            <Text
+                key={idx}
+                style={[styles.paragraph, idx > 0 && styles.paragraphSpacing]}
+            >
+                {para}
+            </Text>
+        );
+    }
+
+    let resolveButtonText = 'Mark as Resolved';
+    if (resolved) {
+        resolveButtonText = 'âœ“ Marked as Resolved';
+    }
+
+    let resolveButtonOpacity = 0.8;
+    if (resolved) {
+        resolveButtonOpacity = 1;
+    }
 
     return (
         <SafeAreaView style={styles.safeArea}>
@@ -80,7 +107,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
             <View style={styles.header}>
                 <TouchableOpacity
                     style={styles.headerBtn}
-                    onPress={() => navigation?.goBack()}
+                    onPress={handleGoBack}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                     <Text style={styles.backArrow}>â†</Text>
@@ -155,14 +182,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                 {/* Description Card */}
                 <View style={styles.card}>
                     <Text style={styles.complaintTitle}>{complaint.title}</Text>
-                    {complaint.description.map((para, idx) => (
-                        <Text
-                            key={idx}
-                            style={[styles.paragraph, idx > 0 && styles.paragraphSpacing]}
-                        >
-                            {para}
-                        </Text>
-                    ))}
+                    {complaint.description.map(renderParagraph)}
                 </View>
 
                 {/* Spacer for bottom action bar */}
@@ -183,11 +203,11 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                 {/* Mark as Resolved Button */}
                 <TouchableOpacity
                     style={[styles.resolveBtn, resolved && styles.resolveBtnDone]}
-                    onPress={!resolved ? handleMarkResolved : undefined}
-                    activeOpacity={resolved ? 1 : 0.8}
+                    onPress={resolved ? undefined : handleMarkResolved}
+                    activeOpacity={resolveButtonOpacity}
                 >
                     <Text style={styles.resolveBtnText}>
-                        {resolved ? 'âœ“ Marked as Resolved' : 'Mark as Resolved'}
+                        {resolveButtonText}
                     </Text>
                 </TouchableOpacity>
             </View>

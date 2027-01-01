@@ -14,6 +14,42 @@ import {
 } from 'react-native';
 import { addNoteRemark, getNoteRemarks } from '../services/api';
 
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0, false, and '' valid)
+const firstDefined = (values, fallback) => {
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== null && values[i] !== undefined) {
+      return values[i];
+    }
+  }
+  return fallback;
+};
+
+const getRoleInfo = (role) => {
+  if (role === 'tutor') {
+    return {
+      label: 'TUTOR',
+      defaultName: 'Tutor',
+      badgeStyle: styles.roleTutor,
+      textStyle: styles.roleTextTutor,
+    };
+  }
+  if (role === 'parent') {
+    return {
+      label: 'PARENT',
+      defaultName: 'Parent',
+      badgeStyle: styles.roleParent,
+      textStyle: styles.roleTextParent,
+    };
+  }
+  return {
+    label: 'TEACHER',
+    defaultName: 'Teacher',
+    badgeStyle: styles.roleTeacher,
+    textStyle: styles.roleTextTeacher,
+  };
+};
+
 const formatTime = (raw) => {
   if (!raw) return '';
   const d = new Date(raw);
@@ -36,17 +72,22 @@ export default function NoteRemarksModal({
   authorName = '',
   onRemarkAdded,
 }) {
-  const did = Number(note?.did ?? note?.Did ?? 0);
-  const title = note?.sname ?? note?.SubjectName ?? 'Note';
-  const desc = note?.description ?? note?.Description ?? '';
-  const noteType = String(note?.noteType ?? note?.NoteType ?? 'general').toLowerCase();
+  // Note details
+  const did = Number(firstDefined([note?.did, note?.Did], 0));
+  const title = firstDefined([note?.sname, note?.SubjectName], 'Note');
+  const desc = firstDefined([note?.description, note?.Description], '');
+  const noteType = String(firstDefined([note?.noteType, note?.NoteType], 'general')).toLowerCase();
   const isSubject = noteType === 'subject';
 
+  // State variables
   const [remarks, setRemarks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Load remarks from backend
+  // Kept in useCallback because it is used in the useEffect dependency array below
+  // so React does not re-run the effect on every render.
   const loadRemarks = useCallback(async () => {
     if (!did) {
       setRemarks([]);
@@ -71,6 +112,7 @@ export default function NoteRemarksModal({
     }
   }, [visible, did, loadRemarks]);
 
+  // Button handlers
   const handleSend = async () => {
     const trimmed = draft.trim();
     if (!trimmed) {
@@ -112,6 +154,41 @@ export default function NoteRemarksModal({
     }
   };
 
+  // Render helpers
+  const renderRemarksContent = () => {
+    if (loading) {
+      return <ActivityIndicator size="small" color="#2563EB" style={styles.loader} />;
+    }
+
+    if (remarks.length === 0) {
+      return <Text style={styles.empty}>No remarks yet.</Text>;
+    }
+
+    return remarks.map((r, idx) => {
+      const role = String(firstDefined([r.authorRole, r.AuthorRole], '')).toLowerCase();
+      const roleInfo = getRoleInfo(role);
+      const name = firstDefined([r.authorName, r.AuthorName], roleInfo.defaultName);
+      const text = firstDefined([r.remark, r.Remark], '');
+      const when = formatTime(firstDefined([r.createdAt, r.CreatedAt], undefined));
+      const remarkKey = String(firstDefined([r.id, r.Id], idx));
+
+      return (
+        <View key={remarkKey} style={styles.remarkCard}>
+          <View style={styles.remarkTop}>
+            <View style={styles.authorRow}>
+              <Text style={styles.authorName}>{name}</Text>
+              <View style={[styles.roleBadge, roleInfo.badgeStyle]}>
+                <Text style={[styles.roleText, roleInfo.textStyle]}>{roleInfo.label}</Text>
+              </View>
+            </View>
+            {when ? <Text style={styles.time}>{when}</Text> : null}
+          </View>
+          <Text style={styles.remarkText}>{text}</Text>
+        </View>
+      );
+    });
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
@@ -142,55 +219,7 @@ export default function NoteRemarksModal({
           ) : null}
 
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-            {loading ? (
-              <ActivityIndicator size="small" color="#2563EB" style={styles.loader} />
-            ) : remarks.length === 0 ? (
-              <Text style={styles.empty}>No remarks yet.</Text>
-            ) : (
-              remarks.map((r, idx) => {
-                const role = String(r.authorRole ?? r.AuthorRole ?? '').toLowerCase();
-                const isTutor = role === 'tutor';
-                const isParent = role === 'parent';
-                const fallbackName = isTutor ? 'Tutor' : isParent ? 'Parent' : 'Teacher';
-                const name = r.authorName ?? r.AuthorName ?? fallbackName;
-                const text = r.remark ?? r.Remark ?? '';
-                const when = formatTime(r.createdAt ?? r.CreatedAt);
-                return (
-                  <View key={String(r.id ?? r.Id ?? idx)} style={styles.remarkCard}>
-                    <View style={styles.remarkTop}>
-                      <View style={styles.authorRow}>
-                        <Text style={styles.authorName}>{name}</Text>
-                        <View
-                          style={[
-                            styles.roleBadge,
-                            isTutor
-                              ? styles.roleTutor
-                              : isParent
-                              ? styles.roleParent
-                              : styles.roleTeacher,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.roleText,
-                              isTutor
-                                ? styles.roleTextTutor
-                                : isParent
-                                ? styles.roleTextParent
-                                : styles.roleTextTeacher,
-                            ]}
-                          >
-                            {isTutor ? 'TUTOR' : isParent ? 'PARENT' : 'TEACHER'}
-                          </Text>
-                        </View>
-                      </View>
-                      {when ? <Text style={styles.time}>{when}</Text> : null}
-                    </View>
-                    <Text style={styles.remarkText}>{text}</Text>
-                  </View>
-                );
-              })
-            )}
+            {renderRemarksContent()}
           </ScrollView>
 
           {canAdd ? (

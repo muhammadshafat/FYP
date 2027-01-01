@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback } from 'react';
-
 import {
   View,
   Text,
@@ -17,6 +16,7 @@ import {
   updateSchoolTutorRequestStatus,
 } from '../../services/api';
 
+// ─── Constants & helpers ──────────────────────────────────────────────────────
 // Frontend tab values mapped to exact MySQL status values
 const TABS = [
   { label: 'Pending', value: 'pending', apiStatus: 'pending' },
@@ -24,8 +24,18 @@ const TABS = [
   { label: 'Suspended', value: 'suspended', apiStatus: 'suspended' },
 ];
 
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+  for (let i = 0; i < values.length; i += 1) {
+    if (values[i] !== null && values[i] !== undefined) {
+      return values[i];
+    }
+  }
+  return fallback;
+}
+
 // Convert backend status into frontend display status
-const normalizeStatus = (status) => {
+function normalizeStatus(status) {
   const value = String(status || '').trim().toLowerCase();
 
   if (value === 'active' || value === 'accept' || value === 'accepted') {
@@ -42,45 +52,52 @@ const normalizeStatus = (status) => {
   }
 
   return 'pending';
-};
+}
 
 // Backend repository returns flat records
-const flattenRequests = (data) => {
+function flattenRequests(data) {
   if (!Array.isArray(data)) {
     return [];
   }
 
-  return data.map((request) => ({
-    id: request.id ?? request.Id,
-    tutorId: request.tutorId ?? request.TutorId,
+  const list = [];
+  for (let i = 0; i < data.length; i += 1) {
+    const request = data[i];
+    list.push({
+      id: firstDefined([request.id, request.Id], undefined),
+      tutorId: firstDefined([request.tutorId, request.TutorId], undefined),
+      tutor:
+        request.tutorName ||
+        request.TutorName ||
+        request.tutor ||
+        'Unknown Tutor',
+      schoolId: firstDefined([request.schoolId, request.SchoolId], undefined),
+      status: normalizeStatus(firstDefined([request.status, request.Status], undefined)),
+      classId: firstDefined([request.classId, request.ClassId], undefined),
+      className: request.className || request.ClassName || '',
+      classSection: request.classSection || request.ClassSection || '',
+      subjectId: firstDefined([request.subjectId, request.SubjectId], undefined),
+      subjectName: request.subjectName || request.SubjectName || '',
+      feePerMonth: firstDefined([request.feePerMonth, request.FeePerMonth], 0),
+    });
+  }
+  return list;
+}
 
-    tutor:
-      request.tutorName ||
-      request.TutorName ||
-      request.tutor ||
-      'Unknown Tutor',
-
-    schoolId: request.schoolId ?? request.SchoolId,
-
-    status: normalizeStatus(request.status ?? request.Status),
-
-    classId: request.classId ?? request.ClassId,
-
-    className: request.className || request.ClassName || '',
-
-    classSection: request.classSection || request.ClassSection || '',
-
-    subjectId: request.subjectId ?? request.SubjectId,
-
-    subjectName: request.subjectName || request.SubjectName || '',
-
-    feePerMonth: request.feePerMonth ?? request.FeePerMonth ?? 0,
-  }));
-};
+function getStatusBadgeStyle(status) {
+  if (status === 'pending') {
+    return styles.pendingBadge;
+  }
+  if (status === 'active') {
+    return styles.acceptedBadge;
+  }
+  return styles.rejectedBadge;
+}
 
 export default function PrincipalTutorRequests({ navigation, route }) {
   const schoolId = Number(route?.params?.schoolId || 1);
 
+  // ─── State variables ────────────────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState('pending');
   const [requests, setRequests] = useState([]);
 
@@ -91,7 +108,8 @@ export default function PrincipalTutorRequests({ navigation, route }) {
   // Get exact status expected by repository
   const selectedTab = TABS.find((tab) => tab.value === activeTab);
 
-  // LOAD REQUESTS
+  // ─── Load data from backend ─────────────────────────────────────────────────
+  // Kept in useCallback because it is used in the useEffect dependency array below.
   const loadRequests = useCallback(
     async (showLoader = true) => {
       try {
@@ -133,16 +151,19 @@ export default function PrincipalTutorRequests({ navigation, route }) {
     loadRequests();
   }, [loadRequests]);
 
-  // REFRESH
-  const onRefresh = () => {
+  // ─── Button handlers ────────────────────────────────────────────────────────
+  function handleGoBack() {
+    navigation.goBack();
+  }
+
+  function onRefresh() {
     setRefreshing(true);
     loadRequests(false);
-  };
+  }
 
-  // ACTIVATE OR SUSPEND TUTOR
-  const changeStatus = (item, newStatus) => {
+  // Activate or suspend tutor
+  function changeStatus(item, newStatus) {
     const dbStatus = newStatus === 'active' ? 'active' : 'suspended';
-
     const actionText = newStatus === 'active' ? 'activate' : 'suspend';
 
     Alert.alert(
@@ -194,33 +215,23 @@ export default function PrincipalTutorRequests({ navigation, route }) {
         },
       ]
     );
-  };
+  }
 
-  // RENDER REQUEST CARD
-  const renderRequest = ({ item }) => {
+  // ─── Render helpers ─────────────────────────────────────────────────────────
+  function renderRequest({ item }) {
     const canActivate = item.status === 'pending' || item.status === 'suspended';
-
     const canSuspend = item.status === 'pending' || item.status === 'active';
+    const badgeStyle = getStatusBadgeStyle(item.status);
 
     return (
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View>
             <Text style={styles.tutorName}>{item.tutor}</Text>
-
             <Text style={styles.requestId}>Request ID: {item.id}</Text>
           </View>
 
-          <View
-            style={[
-              styles.statusBadge,
-              item.status === 'pending'
-                ? styles.pendingBadge
-                : item.status === 'active'
-                ? styles.acceptedBadge
-                : styles.rejectedBadge,
-            ]}
-          >
+          <View style={[styles.statusBadge, badgeStyle]}>
             <Text style={styles.statusText}>{item.status.toUpperCase()}</Text>
           </View>
         </View>
@@ -229,7 +240,6 @@ export default function PrincipalTutorRequests({ navigation, route }) {
 
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Class</Text>
-
           <Text style={styles.detailValue}>
             {item.className || item.classId || 'N/A'}
           </Text>
@@ -237,7 +247,6 @@ export default function PrincipalTutorRequests({ navigation, route }) {
 
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Subject</Text>
-
           <Text style={styles.detailValue}>
             {item.subjectName || item.subjectId || 'N/A'}
           </Text>
@@ -245,7 +254,6 @@ export default function PrincipalTutorRequests({ navigation, route }) {
 
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Monthly Fee</Text>
-
           <Text style={styles.feeText}>
             Rs. {Number(item.feePerMonth || 0).toLocaleString()}
           </Text>
@@ -278,16 +286,16 @@ export default function PrincipalTutorRequests({ navigation, route }) {
         )}
       </View>
     );
-  };
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
-        {/* HEADER */}
+        {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.backButton}
-            onPress={() => navigation.goBack()}
+            onPress={handleGoBack}
           >
             <Text style={styles.backText}>{'<'} Back</Text>
           </TouchableOpacity>
@@ -297,7 +305,7 @@ export default function PrincipalTutorRequests({ navigation, route }) {
           <View style={{ width: 55 }} />
         </View>
 
-        {/* STATUS TABS */}
+        {/* Status tabs */}
         <View style={styles.tabContainer}>
           {TABS.map((tab) => (
             <TouchableOpacity
@@ -317,17 +325,16 @@ export default function PrincipalTutorRequests({ navigation, route }) {
           ))}
         </View>
 
-        {/* REQUEST LIST */}
+        {/* Request list */}
         {loading ? (
           <View style={styles.centerContainer}>
             <ActivityIndicator size="large" color="#2563EB" />
-
             <Text style={styles.loadingText}>Loading tutor requests...</Text>
           </View>
         ) : (
           <FlatList
             data={requests}
-            keyExtractor={(item, index) => String(item.id ?? index)}
+            keyExtractor={(item, index) => String(firstDefined([item.id], index))}
             renderItem={renderRequest}
             contentContainerStyle={styles.listContent}
             refreshControl={
@@ -340,7 +347,6 @@ export default function PrincipalTutorRequests({ navigation, route }) {
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <Text style={styles.emptyTitle}>No {activeTab} requests</Text>
-
                 <Text style={styles.emptyText}>
                   There are currently no tutor requests in this category.
                 </Text>

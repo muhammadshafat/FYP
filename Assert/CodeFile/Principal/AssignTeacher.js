@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -30,37 +30,57 @@ import {
 } from './principalHelpers';
 import ClassTeacherView from './ClassTeacher';
 
+// ─── Small helper functions ─────────────────────────────────────────────
+
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        const value = values[i];
+        if (value !== null && value !== undefined) {
+            return value;
+        }
+    }
+    return fallback;
+}
+
+// Safely checks if an object has its own key
+function hasKey(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 // ─── Validation / error helpers ─────────────────────────────────────────
 
-const isValidId = (value) => Number.isInteger(value) && value > 0;
+function isValidId(value) {
+    return Number.isInteger(value) && value > 0;
+}
 
-const getClassError = (item) => {
+function getClassError(item) {
     if (!item) return 'Please select a class.';
     if (!isValidId(item.id)) return 'The selected class is not valid. Please choose it again.';
     return '';
-};
+}
 
-const getTeacherError = (item) => {
+function getTeacherError(item) {
     if (!item) return 'Please select a teacher.';
     if (!isValidId(item.id)) return 'The selected teacher is not valid. Please choose again.';
     return '';
-};
+}
 
-const getSubjectError = (item, classSelected) => {
+function getSubjectError(item, classSelected) {
     if (!classSelected) return 'Please select a class first.';
     if (!item) return 'Please select a subject.';
     if (!isValidId(item.id)) return 'The selected subject is not valid. Please choose it again.';
     return '';
-};
+}
 
-const getLoadErrorMessage = (error, what) => {
+function getLoadErrorMessage(error, what) {
     if (!error?.response) {
         return `Could not load ${what}. Please check your internet connection and try again.`;
     }
     return `Could not load ${what}. Please try again in a moment.`;
-};
+}
 
-const getSaveErrorMessage = (error) => {
+function getSaveErrorMessage(error) {
     if (!error?.response) {
         return 'Could not reach the server. Please check your internet connection and try again.';
     }
@@ -123,21 +143,23 @@ const getSaveErrorMessage = (error) => {
     }
 
     return 'Something went wrong while saving. Please try again in a moment.';
-};
+}
 
-const normalizeAssignment = (row) => ({
-    id: Number(row?.id ?? row?.Id ?? 0),
-    cid: Number(row?.cid ?? row?.Cid ?? 0),
-    cname: String(row?.cname ?? row?.Cname ?? '').trim(),
-    section: String(row?.section ?? row?.Section ?? '').trim(),
-    sid: Number(row?.sid ?? row?.Sid ?? 0),
-    sname: String(row?.sname ?? row?.Sname ?? '').trim(),
-    tid: Number(row?.tid ?? row?.Tid ?? 0),
-    tname: String(row?.tname ?? row?.Tname ?? '').trim(),
-});
+function normalizeAssignment(row) {
+    return {
+        id: Number(firstDefined([row?.id, row?.Id], 0)),
+        cid: Number(firstDefined([row?.cid, row?.Cid], 0)),
+        cname: String(firstDefined([row?.cname, row?.Cname], '')).trim(),
+        section: String(firstDefined([row?.section, row?.Section], '')).trim(),
+        sid: Number(firstDefined([row?.sid, row?.Sid], 0)),
+        sname: String(firstDefined([row?.sname, row?.Sname], '')).trim(),
+        tid: Number(firstDefined([row?.tid, row?.Tid], 0)),
+        tname: String(firstDefined([row?.tname, row?.Tname], '')).trim(),
+    };
+}
 
-const sortAssignments = (list) =>
-    [...list].sort((a, b) => {
+function sortAssignments(list) {
+    return [...list].sort((a, b) => {
         const gradeA = parseInt(a.cname.match(/\d+/)?.[0] || '0', 10);
         const gradeB = parseInt(b.cname.match(/\d+/)?.[0] || '0', 10);
         if (gradeA !== gradeB) return gradeA - gradeB;
@@ -153,21 +175,32 @@ const sortAssignments = (list) =>
 
         return a.tname.localeCompare(b.tname);
     });
+}
 
-const findDuplicateAssignment = (list, classId, subjectId, teacherId) => {
-    const matches = list.filter((a) => a.cid === classId && a.sid === subjectId);
+function findDuplicateAssignment(list, classId, subjectId, teacherId) {
+    const matches = [];
+    for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        if (item.cid === classId && item.sid === subjectId) {
+            matches.push(item);
+        }
+    }
+
     if (matches.length === 0) return null;
 
-    const sameTeacher = matches.find((a) => a.tid === teacherId);
-    if (sameTeacher) {
-        return { type: 'same_teacher', existing: sameTeacher };
+    for (let i = 0; i < matches.length; i += 1) {
+        if (matches[i].tid === teacherId) {
+            return { type: 'same_teacher', existing: matches[i] };
+        }
     }
+
     return { type: 'other_teacher', existing: matches[0] };
-};
+}
 
 // ─── Screen ─────────────────────────────────────────────────────────────
 
 export default function AssignTeacherScreen({ navigation }) {
+    // State variables
     const [activeTab, setActiveTab] = useState('subject'); // 'subject' | 'classTeacher'
 
     const [classes, setClasses] = useState([]);
@@ -195,18 +228,27 @@ export default function AssignTeacherScreen({ navigation }) {
     // Ignores a slow subjects response if the user has already picked another class
     const subjectRequestId = useRef(0);
 
-    const setFieldError = (field, message) =>
+    function setFieldError(field, message) {
         setErrors((prev) => ({ ...prev, [field]: message }));
+    }
 
+    // Load data from backend
+    // Kept in useCallback because it is used in useEffect's dependency array
     const fetchAssignments = useCallback(async ({ silent = false } = {}) => {
         if (!silent) setLoadingAssignments(true);
         try {
             const response = await getTeachesDetails();
-            const list = sortAssignments(
-                toList(response)
-                    .map(normalizeAssignment)
-                    .filter((item) => item.id > 0 && item.cid > 0 && item.sid > 0 && item.tid > 0)
-            );
+            const rawList = toList(response);
+            const normalized = [];
+
+            for (let i = 0; i < rawList.length; i += 1) {
+                const item = normalizeAssignment(rawList[i]);
+                if (item.id > 0 && item.cid > 0 && item.sid > 0 && item.tid > 0) {
+                    normalized.push(item);
+                }
+            }
+
+            const list = sortAssignments(normalized);
             setAssignments(list);
             return list;
         } catch (error) {
@@ -220,38 +262,47 @@ export default function AssignTeacherScreen({ navigation }) {
         }
     }, []);
 
+    // Kept in useCallback because it is used in useEffect's dependency array
     const loadClasses = useCallback(async () => {
         try {
             const response = await getAllClasses();
             const data = toList(response);
+            const formatted = [];
 
-            const list = sortClasses(
-                data.map((c) => ({
-                    id: Number(c.cid ?? c.Cid ?? c.id),
-                    cname: c.cname ?? c.Cname ?? c.name ?? '',
-                    name: c.cname ?? c.Cname ?? c.name ?? '',
-                    section: c.section ?? c.Section ?? '',
-                }))
-            );
+            for (let i = 0; i < data.length; i += 1) {
+                const c = data[i];
+                const className = firstDefined([c.cname, c.Cname, c.name], '');
+                formatted.push({
+                    id: Number(firstDefined([c.cid, c.Cid, c.id])),
+                    cname: className,
+                    name: className,
+                    section: firstDefined([c.section, c.Section], ''),
+                });
+            }
 
-            setClasses(list);
+            setClasses(sortClasses(formatted));
         } catch (error) {
             console.log('Load classes error:', error?.response?.data || error.message);
             Alert.alert('Error', getLoadErrorMessage(error, 'classes'));
         }
     }, []);
 
+    // Kept in useCallback because it is used in useEffect's dependency array
     const loadTeachers = useCallback(async () => {
         try {
             const response = await getAllTeachers();
             const data = toList(response);
+            const formatted = [];
 
-            setTeachers(
-                data.map((t) => ({
-                    id: Number(t.tid ?? t.id ?? t.teacherId),
-                    name: t.tname ?? t.name ?? t.teacherName ?? '',
-                }))
-            );
+            for (let i = 0; i < data.length; i += 1) {
+                const t = data[i];
+                formatted.push({
+                    id: Number(firstDefined([t.tid, t.id, t.teacherId])),
+                    name: firstDefined([t.tname, t.name, t.teacherName], ''),
+                });
+            }
+
+            setTeachers(formatted);
         } catch (error) {
             console.log('Load teachers error:', error?.response?.data || error.message);
             Alert.alert('Error', getLoadErrorMessage(error, 'teachers'));
@@ -264,30 +315,54 @@ export default function AssignTeacherScreen({ navigation }) {
         fetchAssignments({ silent: true });
     }, [loadClasses, loadTeachers, fetchAssignments]);
 
-    // Map of subjectId -> existing assignment for the currently selected class
-    const existingBySubjectForClass = useMemo(() => {
-        const map = new Map();
-        if (!selectedClass) return map;
-        assignments.forEach((a) => {
-            if (a.cid === selectedClass.id && !map.has(a.sid)) {
-                map.set(a.sid, a);
+    // Derived values
+    // Lookup object of subjectId -> existing assignment for the currently selected class
+    const existingBySubjectForClass = {};
+    if (selectedClass) {
+        for (let i = 0; i < assignments.length; i += 1) {
+            const a = assignments[i];
+            if (a.cid === selectedClass.id && !hasKey(existingBySubjectForClass, a.sid)) {
+                existingBySubjectForClass[a.sid] = a;
             }
-        });
-        return map;
-    }, [assignments, selectedClass]);
+        }
+    }
 
-    const currentConflict = useMemo(() => {
-        if (!selectedClass || !selectedSubject) return null;
-        return findDuplicateAssignment(
+    let currentConflict = null;
+    if (selectedClass && selectedSubject) {
+        let selectedTeacherId = -1;
+        if (selectedTeacher && selectedTeacher.id !== null && selectedTeacher.id !== undefined) {
+            selectedTeacherId = selectedTeacher.id;
+        }
+        currentConflict = findDuplicateAssignment(
             assignments,
             selectedClass.id,
             selectedSubject.id,
-            selectedTeacher?.id ?? -1
+            selectedTeacherId
         );
-    }, [assignments, selectedClass, selectedSubject, selectedTeacher]);
+    }
 
-    // SELECT CLASS AND LOAD SUBJECTS
-    const chooseClass = async (item) => {
+    const filteredAssignments = getFilteredAssignments();
+    function getFilteredAssignments() {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return assignments;
+
+        const matches = [];
+        for (let i = 0; i < assignments.length; i += 1) {
+            const item = assignments[i];
+            const classLabel = formatClassLabel(item).toLowerCase();
+            if (
+                item.tname.toLowerCase().includes(q) ||
+                item.sname.toLowerCase().includes(q) ||
+                classLabel.includes(q)
+            ) {
+                matches.push(item);
+            }
+        }
+        return matches;
+    }
+
+    // Button and form handlers
+    async function chooseClass(item) {
         const requestId = ++subjectRequestId.current;
 
         setSelectedClass(item);
@@ -302,12 +377,17 @@ export default function AssignTeacherScreen({ navigation }) {
             if (requestId !== subjectRequestId.current) return;
 
             const data = toList(response);
-            setSubjects(
-                data.map((s) => ({
-                    id: Number(s.sid ?? s.Sid ?? s.id ?? s.subjectId),
-                    name: s.sname ?? s.Sname ?? s.name ?? s.subjectName ?? '',
-                }))
-            );
+            const formatted = [];
+
+            for (let i = 0; i < data.length; i += 1) {
+                const s = data[i];
+                formatted.push({
+                    id: Number(firstDefined([s.sid, s.Sid, s.id, s.subjectId])),
+                    name: firstDefined([s.sname, s.Sname, s.name, s.subjectName], ''),
+                });
+            }
+
+            setSubjects(formatted);
         } catch (error) {
             if (requestId !== subjectRequestId.current) return;
             console.log('Load subjects error:', error?.response?.data || error.message);
@@ -315,15 +395,15 @@ export default function AssignTeacherScreen({ navigation }) {
         } finally {
             if (requestId === subjectRequestId.current) setLoadingSubjects(false);
         }
-    };
+    }
 
-    const openRemoveModal = () => {
+    function openRemoveModal() {
         setSearchQuery('');
         setShowExistingModal(true);
         fetchAssignments();
-    };
+    }
 
-    const validateForm = () => {
+    function validateForm() {
         const next = {
             cls: getClassError(selectedClass),
             teacher: getTeacherError(selectedTeacher),
@@ -337,10 +417,9 @@ export default function AssignTeacherScreen({ navigation }) {
             return false;
         }
         return true;
-    };
+    }
 
-    // SAVE ASSIGNMENT
-    const handleSave = async () => {
+    async function handleSave() {
         if (loading || !validateForm()) return;
 
         setLoading(true);
@@ -348,7 +427,10 @@ export default function AssignTeacherScreen({ navigation }) {
         try {
             // Check against latest assignments from the server before saving
             const latest = await fetchAssignments({ silent: true });
-            const activeList = latest ?? assignments;
+            let activeList = assignments;
+            if (latest !== null && latest !== undefined) {
+                activeList = latest;
+            }
 
             const duplicate = findDuplicateAssignment(
                 activeList,
@@ -412,20 +494,20 @@ export default function AssignTeacherScreen({ navigation }) {
 
             if (isDuplicate) setFieldError('subject', message);
 
-            Alert.alert(
-                isAlreadyAppointed
-                    ? 'Already Appointed'
-                    : isDuplicate
-                        ? 'Duplicate Entry Not Allowed'
-                        : 'Could not save',
-                message
-            );
+            let alertTitle = 'Could not save';
+            if (isAlreadyAppointed) {
+                alertTitle = 'Already Appointed';
+            } else if (isDuplicate) {
+                alertTitle = 'Duplicate Entry Not Allowed';
+            }
+
+            Alert.alert(alertTitle, message);
         } finally {
             setLoading(false);
         }
-    };
+    }
 
-    const confirmDeleteAssignment = (item) => {
+    function confirmDeleteAssignment(item) {
         const classLabel = formatClassLabel(item) || 'Unknown Class';
         Alert.alert(
             'Remove Subject Teacher',
@@ -439,9 +521,9 @@ export default function AssignTeacherScreen({ navigation }) {
                 },
             ]
         );
-    };
+    }
 
-    const handleDeleteAssignment = async (item) => {
+    async function handleDeleteAssignment(item) {
         if (deletingId !== null) return;
         setDeletingId(item.id);
         try {
@@ -458,22 +540,9 @@ export default function AssignTeacherScreen({ navigation }) {
         } finally {
             setDeletingId(null);
         }
-    };
+    }
 
-    const filteredAssignments = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q) return assignments;
-        return assignments.filter((item) => {
-            const classLabel = formatClassLabel(item).toLowerCase();
-            return (
-                item.tname.toLowerCase().includes(q) ||
-                item.sname.toLowerCase().includes(q) ||
-                classLabel.includes(q)
-            );
-        });
-    }, [assignments, searchQuery]);
-
-    // POPUP DATA
+    // Popup data
     let popupTitle = '';
     let popupData = [];
     let popupEmpty = 'Nothing found.';
@@ -492,8 +561,7 @@ export default function AssignTeacherScreen({ navigation }) {
         popupEmpty = 'No subjects found for this class.';
     }
 
-    // HANDLE SELECTION
-    const handlePick = (item) => {
+    function handlePick(item) {
         if (openList === 'class') {
             chooseClass(item);
             return;
@@ -511,9 +579,107 @@ export default function AssignTeacherScreen({ navigation }) {
         }
 
         setOpenList(null);
-    };
+    }
 
+    // Display labels
     const selectedClassLabel = formatClassLabel(selectedClass);
+
+    let subjectDropdownText = 'Select a class first';
+    if (loadingSubjects) {
+        subjectDropdownText = 'Loading subjects...';
+    } else if (selectedSubject) {
+        subjectDropdownText = selectedSubject.name;
+    } else if (selectedClass) {
+        subjectDropdownText = 'Choose a subject';
+    }
+
+    let conflictTitle = '';
+    let conflictText = '';
+    if (currentConflict) {
+        if (currentConflict.type === 'same_teacher') {
+            conflictTitle = 'Already Appointed';
+            conflictText = `${selectedTeacher.name} is already appointed for ${selectedSubject.name} in ${selectedClassLabel}.`;
+        } else {
+            conflictTitle = 'Subject Already Has a Teacher';
+            conflictText = `${currentConflict.existing?.tname || 'A teacher'} is already appointed for ${selectedSubject.name} in ${selectedClassLabel}. Duplicate entry is not allowed.`;
+        }
+    }
+
+    // Modal list render helpers
+    function getPopupKey(item, index) {
+        if (Number.isNaN(item.id)) return `idx-${index}`;
+        return String(item.id);
+    }
+
+    function renderPopupItem({ item }) {
+        let appointed = null;
+        if (openList === 'subject' && hasKey(existingBySubjectForClass, item.id)) {
+            appointed = existingBySubjectForClass[item.id];
+        }
+
+        let itemLabel = item.name;
+        if (openList === 'class') {
+            itemLabel = item.section ? `${item.name} (${item.section})` : item.name;
+        }
+
+        return (
+            <TouchableOpacity
+                style={styles.item}
+                onPress={() => handlePick(item)}
+            >
+                <View style={styles.itemRow}>
+                    <Text style={styles.itemText}>{itemLabel}</Text>
+                    {appointed ? (
+                        <View style={styles.appointedBadge}>
+                            <Text style={styles.appointedBadgeText}>
+                                Appointed: {appointed.tname || 'Assigned'}
+                            </Text>
+                        </View>
+                    ) : null}
+                </View>
+            </TouchableOpacity>
+        );
+    }
+
+    function renderAssignmentItem({ item }) {
+        const classLabel = formatClassLabel(item) || 'N/A';
+        const isDeleting = deletingId === item.id;
+
+        return (
+            <View style={styles.assignmentCard}>
+                <View style={styles.assignmentInfo}>
+                    <Text style={styles.detailLine}>
+                        <Text style={styles.detailLabel}>Teacher: </Text>
+                        {item.tname || 'Unknown Teacher'}
+                    </Text>
+                    <Text style={styles.detailLine}>
+                        <Text style={styles.detailLabel}>Subject: </Text>
+                        {item.sname || 'Unknown Subject'}
+                    </Text>
+                    <Text style={styles.detailLine}>
+                        <Text style={styles.detailLabel}>Class: </Text>
+                        {classLabel}
+                    </Text>
+                </View>
+
+                <TouchableOpacity
+                    style={[
+                        styles.deleteBtn,
+                        deletingId !== null && styles.btnDisabled,
+                    ]}
+                    onPress={() => confirmDeleteAssignment(item)}
+                    disabled={deletingId !== null}
+                    activeOpacity={0.8}
+                >
+                    {isDeleting ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                        <Text style={styles.deleteBtnText}>Delete</Text>
+                    )}
+                </TouchableOpacity>
+            </View>
+        );
+    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -646,13 +812,7 @@ export default function AssignTeacherScreen({ navigation }) {
                                         : styles.placeholder
                                 }
                             >
-                                {loadingSubjects
-                                    ? 'Loading subjects...'
-                                    : selectedSubject
-                                        ? selectedSubject.name
-                                        : selectedClass
-                                            ? 'Choose a subject'
-                                            : 'Select a class first'}
+                                {subjectDropdownText}
                             </Text>
 
                             {loadingSubjects ? (
@@ -666,16 +826,8 @@ export default function AssignTeacherScreen({ navigation }) {
                         {/* EXISTING APPOINTMENT WARNING */}
                         {currentConflict ? (
                             <View style={styles.conflictCard}>
-                                <Text style={styles.conflictTitle}>
-                                    {currentConflict.type === 'same_teacher'
-                                        ? 'Already Appointed'
-                                        : 'Subject Already Has a Teacher'}
-                                </Text>
-                                <Text style={styles.conflictText}>
-                                    {currentConflict.type === 'same_teacher'
-                                        ? `${selectedTeacher.name} is already appointed for ${selectedSubject.name} in ${selectedClassLabel}.`
-                                        : `${currentConflict.existing?.tname || 'A teacher'} is already appointed for ${selectedSubject.name} in ${selectedClassLabel}. Duplicate entry is not allowed.`}
-                                </Text>
+                                <Text style={styles.conflictTitle}>{conflictTitle}</Text>
+                                <Text style={styles.conflictText}>{conflictText}</Text>
                             </View>
                         ) : null}
                     </ScrollView>
@@ -731,41 +883,13 @@ export default function AssignTeacherScreen({ navigation }) {
 
                         <FlatList
                             data={popupData}
-                            keyExtractor={(item, index) =>
-                                Number.isNaN(item.id) ? `idx-${index}` : String(item.id)
-                            }
+                            keyExtractor={getPopupKey}
                             ListEmptyComponent={
                                 <Text style={styles.emptyText}>
                                     {popupEmpty}
                                 </Text>
                             }
-                            renderItem={({ item }) => {
-                                const appointed =
-                                    openList === 'subject'
-                                        ? existingBySubjectForClass.get(item.id)
-                                        : null;
-                                return (
-                                    <TouchableOpacity
-                                        style={styles.item}
-                                        onPress={() => handlePick(item)}
-                                    >
-                                        <View style={styles.itemRow}>
-                                            <Text style={styles.itemText}>
-                                                {openList === 'class'
-                                                    ? `${item.name}${item.section ? ` (${item.section})` : ''}`
-                                                    : item.name}
-                                            </Text>
-                                            {appointed ? (
-                                                <View style={styles.appointedBadge}>
-                                                    <Text style={styles.appointedBadgeText}>
-                                                        Appointed: {appointed.tname || 'Assigned'}
-                                                    </Text>
-                                                </View>
-                                            ) : null}
-                                        </View>
-                                    </TouchableOpacity>
-                                );
-                            }}
+                            renderItem={renderPopupItem}
                         />
                     </View>
                 </TouchableOpacity>
@@ -826,45 +950,7 @@ export default function AssignTeacherScreen({ navigation }) {
                                             : 'No subject teachers are currently appointed.'}
                                     </Text>
                                 }
-                                renderItem={({ item }) => {
-                                    const classLabel = formatClassLabel(item) || 'N/A';
-                                    const isDeleting = deletingId === item.id;
-
-                                    return (
-                                        <View style={styles.assignmentCard}>
-                                            <View style={styles.assignmentInfo}>
-                                                <Text style={styles.detailLine}>
-                                                    <Text style={styles.detailLabel}>Teacher: </Text>
-                                                    {item.tname || 'Unknown Teacher'}
-                                                </Text>
-                                                <Text style={styles.detailLine}>
-                                                    <Text style={styles.detailLabel}>Subject: </Text>
-                                                    {item.sname || 'Unknown Subject'}
-                                                </Text>
-                                                <Text style={styles.detailLine}>
-                                                    <Text style={styles.detailLabel}>Class: </Text>
-                                                    {classLabel}
-                                                </Text>
-                                            </View>
-
-                                            <TouchableOpacity
-                                                style={[
-                                                    styles.deleteBtn,
-                                                    deletingId !== null && styles.btnDisabled,
-                                                ]}
-                                                onPress={() => confirmDeleteAssignment(item)}
-                                                disabled={deletingId !== null}
-                                                activeOpacity={0.8}
-                                            >
-                                                {isDeleting ? (
-                                                    <ActivityIndicator size="small" color="#FFFFFF" />
-                                                ) : (
-                                                    <Text style={styles.deleteBtnText}>Delete</Text>
-                                                )}
-                                            </TouchableOpacity>
-                                        </View>
-                                    );
-                                }}
+                                renderItem={renderAssignmentItem}
                             />
                         )}
                     </View>

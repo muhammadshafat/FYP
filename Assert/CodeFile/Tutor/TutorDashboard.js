@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -38,9 +38,23 @@ import {
 import NoteRemarksModal from '../NoteRemarksModal';
 import StudentAvatar from '../StudentAvatar';
 
+// Returns the first value that is not null or undefined (keeps 0 and '').
+function firstDefined(values, fallback) {
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== null && values[i] !== undefined) {
+      return values[i];
+    }
+  }
+  return fallback;
+}
+
+function hasKey(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 /* Normalizes backend status variants (approved/declined/...) to pending | accepted | rejected. */
 const normalizeStatus = (value) => {
-  const raw = String(value ?? 'pending').toLowerCase().trim();
+  const raw = String(firstDefined([value], 'pending')).toLowerCase().trim();
   if (['rejected', 'declined', 'cancelled', 'canceled'].includes(raw)) return 'rejected';
   if (['accepted', 'approved'].includes(raw)) return 'accepted';
   return 'pending';
@@ -66,7 +80,7 @@ const getVoicePath = (item) =>
   item?.VoiceNote || item?.voiceNote || item?.VoiceUrl || item?.voiceUrl || null;
 
 const getVoiceDurationSeconds = (item) => {
-  const raw = Number(item?.VoiceDuration ?? item?.voiceDuration);
+  const raw = Number(firstDefined([item?.VoiceDuration, item?.voiceDuration], undefined));
   if (!Number.isFinite(raw) || raw <= 0) return 0;
   return raw >= 1000 ? Math.max(1, Math.round(raw / 1000)) : Math.round(raw);
 };
@@ -86,12 +100,18 @@ const formatVoiceTime = (secs) => {
   return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
 };
 
+function getRequestStatusLabel(status) {
+  if (status === 'pending') return '● Pending';
+  if (status === 'accepted') return '✓ Accepted';
+  return '✕ Declined';
+}
+
 export default function TutorDashboard({ navigation, route }) {
   // Tutor data passed via navigation params
   const tutor = route?.params?.tutor || {};
   const tutorName = tutor?.name || tutor?.tname || 'Tutor';
   const tutorEmail = tutor?.email || '';
-  const tutorId = Number(tutor?.id ?? tutor?.Id ?? tutor?.tuid ?? tutor?.Tuid ?? 0) || 0;
+  const tutorId = Number(firstDefined([tutor?.id, tutor?.Id, tutor?.tuid, tutor?.Tuid], 0)) || 0;
 
   // ── Mode Switch: 'requests' | 'students' ─────────────
   const [activeTab, setActiveTab] = useState('students');
@@ -121,10 +141,12 @@ export default function TutorDashboard({ navigation, route }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [playPosition, setPlayPosition] = useState(0);
   const [playDuration, setPlayDuration] = useState(0);
+  // Tracks whether the audio player has started so we only stop it when needed.
   const audioStartedRef = useRef(false);
+  // Tracks whether this screen is still mounted before updating playback state.
   const mountedRef = useRef(true);
 
-  const stopVoicePlayback = useCallback(async () => {
+  async function stopVoicePlayback() {
     audioPlayer.removePlayBackListener();
     audioPlayer.removePlaybackEndListener();
     if (audioStartedRef.current) {
@@ -141,7 +163,7 @@ export default function TutorDashboard({ navigation, route }) {
       setPlayPosition(0);
       setPlayDuration(0);
     }
-  }, []);
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -159,7 +181,7 @@ export default function TutorDashboard({ navigation, route }) {
   const toggleVoicePlayback = async (item) => {
     const voiceUrl = getVoiceUrl(getVoicePath(item));
     if (!voiceUrl) return;
-    const diaryId = item.Did ?? item.did;
+    const diaryId = firstDefined([item.Did, item.did], undefined);
 
     try {
       if (playingDid === diaryId && audioStartedRef.current) {
@@ -210,59 +232,83 @@ export default function TutorDashboard({ navigation, route }) {
   const [timePickerTarget, setTimePickerTarget] = useState(null); // 'start' | 'end' | null
 
   // ── Load requests and assigned students ──────────────
+  // Kept in useCallback because it is used inside useFocusEffect below.
   const loadData = useCallback(async () => {
     setLoadingStudents(true);
     try {
+      let reqPromise = Promise.resolve({ data: [] });
+      let enrolledPromise = Promise.resolve({ data: [] });
+      let hoursPromise = Promise.resolve({ data: [] });
+
+      if (tutorId > 0) {
+        reqPromise = getParentRequests(tutorId).catch((err) => {
+          console.log('Error fetching parent requests:', err.message);
+          return { data: [] };
+        });
+        enrolledPromise = getTutorStudents(tutorId).catch((err) => {
+          console.log('Error fetching tutor students:', err.message);
+          return { data: [] };
+        });
+        hoursPromise = getTutorFlexibleHours(tutorId).catch((err) => {
+          console.log('Error fetching flexible hours:', err.message);
+          return { data: [] };
+        });
+      }
+
       const [reqRes, enrolledRes, hoursRes] = await Promise.all([
-        tutorId > 0
-          ? getParentRequests(tutorId).catch((err) => {
-              console.log('Error fetching parent requests:', err.message);
-              return { data: [] };
-            })
-          : Promise.resolve({ data: [] }),
-        tutorId > 0
-          ? getTutorStudents(tutorId).catch((err) => {
-              console.log('Error fetching tutor students:', err.message);
-              return { data: [] };
-            })
-          : Promise.resolve({ data: [] }),
-        tutorId > 0
-          ? getTutorFlexibleHours(tutorId).catch((err) => {
-              console.log('Error fetching flexible hours:', err.message);
-              return { data: [] };
-            })
-          : Promise.resolve({ data: [] }),
+        reqPromise,
+        enrolledPromise,
+        hoursPromise,
       ]);
+
       setFlexibleHours(normalizeFlexibleHoursList(hoursRes?.data));
       const serverReqs = toRows(reqRes.data);
-      const mappedRequests = serverReqs.map((r) => {
-        const sid = r.sid ?? r.Sid ?? r.stid ?? r.Stid;
-        const cid = r.cid ?? r.Cid;
-        const createdAt = r.createdAt ?? r.CreatedAt;
+      const mappedRequests = [];
+
+      for (let i = 0; i < serverReqs.length; i++) {
+        const r = serverReqs[i];
+        const sid = firstDefined([r.sid, r.Sid, r.stid, r.Stid], undefined);
+        const cid = firstDefined([r.cid, r.Cid], undefined);
+        const createdAt = firstDefined([r.createdAt, r.CreatedAt], undefined);
         const createdDate = createdAt ? new Date(createdAt) : null;
-        const startTime = r.startTime ?? r.StartTime;
-        const endTime = r.endTime ?? r.EndTime;
+        const startTime = firstDefined([r.startTime, r.StartTime], undefined);
+        const endTime = firstDefined([r.endTime, r.EndTime], undefined);
         const slotLabel = startTime && endTime ? formatSlotLabel(startTime, endTime) : '';
-        return {
-          id: String(r.id ?? r.Id),
+        const defaultClassName = cid ? `Class ${cid}` : 'Class';
+        const formattedDate =
+          createdDate && !Number.isNaN(createdDate.getTime())
+            ? createdDate.toLocaleDateString()
+            : '';
+
+        mappedRequests.push({
+          id: String(firstDefined([r.id, r.Id], undefined)),
           studentId: sid,
-          studentName: r.studentName ?? r.StudentName ?? r.stname ?? r.Stname ?? `Student #${sid}`,
-          studentPicture: r.studentPicture ?? r.StudentPicture ?? r.picture ?? r.Picture ?? null,
-          className: r.className ?? r.ClassName ?? r.classname ?? r.Classname ?? (cid ? `Class ${cid}` : 'Class'),
-          parentName: r.parentName ?? r.ParentName ?? 'Parent',
-          parentPhone: r.parentPhone ?? r.ParentPhone ?? '',
-          subject: r.subjectName ?? r.SubjectName ?? r.subname ?? r.Subname ?? 'Course Tuition',
-          message: r.message ?? r.Message ?? '',
-          schedule: r.schedule ?? r.Schedule ?? slotLabel,
-          fee: r.fee ?? r.Fee ?? '',
-          status: normalizeStatus(r.status ?? r.Status),
-          date:
-            createdDate && !Number.isNaN(createdDate.getTime())
-              ? createdDate.toLocaleDateString()
-              : '',
+          studentName: firstDefined(
+            [r.studentName, r.StudentName, r.stname, r.Stname],
+            `Student #${sid}`
+          ),
+          studentPicture: firstDefined(
+            [r.studentPicture, r.StudentPicture, r.picture, r.Picture],
+            null
+          ),
+          className: firstDefined(
+            [r.className, r.ClassName, r.classname, r.Classname],
+            defaultClassName
+          ),
+          parentName: firstDefined([r.parentName, r.ParentName], 'Parent'),
+          parentPhone: firstDefined([r.parentPhone, r.ParentPhone], ''),
+          subject: firstDefined(
+            [r.subjectName, r.SubjectName, r.subname, r.Subname],
+            'Course Tuition'
+          ),
+          message: firstDefined([r.message, r.Message], ''),
+          schedule: firstDefined([r.schedule, r.Schedule], slotLabel),
+          fee: firstDefined([r.fee, r.Fee], ''),
+          status: normalizeStatus(firstDefined([r.status, r.Status], undefined)),
+          date: formattedDate,
           cid,
-        };
-      });
+        });
+      }
       setRequests(mappedRequests);
 
       const enrolled = toRows(enrolledRes.data);
@@ -270,57 +316,79 @@ export default function TutorDashboard({ navigation, route }) {
       console.log('Tutor requests:', serverReqs.length, serverReqs[0]);
       console.log('Tutor students:', enrolled.length, enrolled[0]);
 
-      const byId = new Map();
-      enrolled.forEach((s) => {
-        const sid = Number(s.sid ?? s.Sid ?? s.stid ?? s.Stid ?? 0);
-        const name = s.sname ?? s.Sname ?? s.studentName ?? s.StudentName;
-        if (!name) return;
+      // Merge enrolled students and accepted requests without duplicates
+      const studentsByKey = {};
+      const tutorStudents = [];
+
+      for (let i = 0; i < enrolled.length; i++) {
+        const s = enrolled[i];
+        const sid = Number(firstDefined([s.sid, s.Sid, s.stid, s.Stid], 0));
+        const name = firstDefined([s.sname, s.Sname, s.studentName, s.StudentName], undefined);
+        if (!name) continue;
+
         const key = sid > 0 ? String(sid) : String(name);
-        if (!byId.has(key)) {
-          byId.set(key, {
+        if (!hasKey(studentsByKey, key)) {
+          const studentClass = firstDefined([s.cname, s.Cname, s.ClassName], undefined);
+          const studentSection = firstDefined([s.section, s.Section, s.ClassSection], undefined);
+          const studentObj = {
             sid: sid > 0 ? sid : name,
             sname: name,
-            picture: s.picture ?? s.Picture ?? s.studentPicture ?? null,
-            cid: s.cid ?? s.Cid,
-            className:
-              [s.cname ?? s.Cname ?? s.ClassName, s.section ?? s.Section ?? s.ClassSection]
-                .filter(Boolean)
-                .join(' - ') || 'Class',
-            subjectName: s.subjectName ?? s.SubjectName ?? '',
-            parentName: s.parentName ?? s.ParentName ?? '',
-            parentPhone: s.parentPhone ?? s.ParentPhone ?? '',
-            acceptedRequests: Number(s.acceptedRequests ?? s.AcceptedRequests ?? 1) || 1,
-          });
+            picture: firstDefined([s.picture, s.Picture, s.studentPicture], null),
+            cid: firstDefined([s.cid, s.Cid], undefined),
+            className: [studentClass, studentSection].filter(Boolean).join(' - ') || 'Class',
+            subjectName: firstDefined([s.subjectName, s.SubjectName], ''),
+            parentName: firstDefined([s.parentName, s.ParentName], ''),
+            parentPhone: firstDefined([s.parentPhone, s.ParentPhone], ''),
+            acceptedRequests: Number(firstDefined([s.acceptedRequests, s.AcceptedRequests], 1)) || 1,
+          };
+          studentsByKey[key] = studentObj;
+          tutorStudents.push(studentObj);
         }
-      });
-      mappedRequests
-        .filter((r) => r.status === 'accepted' && r.studentId != null)
-        .forEach((r) => {
-          const key = String(r.studentId);
-          if (!byId.has(key)) {
-            byId.set(key, {
-              sid: Number(r.studentId) || r.studentId,
-              sname: r.studentName,
-              picture: r.studentPicture || null,
-              cid: r.cid,
-              className: r.className,
-              subjectName: r.subject || '',
-              parentName: r.parentName || '',
-              parentPhone: r.parentPhone || '',
-              acceptedRequests: 1,
-            });
-          } else if (r.subject) {
-            const existing = byId.get(key);
-            const parts = String(existing.subjectName || '')
-              .split(',')
-              .map((p) => p.trim())
-              .filter(Boolean);
-            if (!parts.some((p) => p.toLowerCase() === r.subject.toLowerCase())) {
-              existing.subjectName = [...parts, r.subject].join(', ');
+      }
+
+      for (let i = 0; i < mappedRequests.length; i++) {
+        const r = mappedRequests[i];
+        if (r.status !== 'accepted' || r.studentId == null) continue;
+
+        const key = String(r.studentId);
+        if (!hasKey(studentsByKey, key)) {
+          const studentObj = {
+            sid: Number(r.studentId) || r.studentId,
+            sname: r.studentName,
+            picture: r.studentPicture || null,
+            cid: r.cid,
+            className: r.className,
+            subjectName: r.subject || '',
+            parentName: r.parentName || '',
+            parentPhone: r.parentPhone || '',
+            acceptedRequests: 1,
+          };
+          studentsByKey[key] = studentObj;
+          tutorStudents.push(studentObj);
+        } else if (r.subject) {
+          const existing = studentsByKey[key];
+          const rawParts = String(existing.subjectName || '').split(',');
+          const parts = [];
+          let alreadyListed = false;
+          const lowerSubject = r.subject.toLowerCase();
+
+          for (let j = 0; j < rawParts.length; j++) {
+            const trimmed = rawParts[j].trim();
+            if (trimmed) {
+              parts.push(trimmed);
+              if (trimmed.toLowerCase() === lowerSubject) {
+                alreadyListed = true;
+              }
             }
           }
-        });
-      const tutorStudents = Array.from(byId.values());
+
+          if (!alreadyListed) {
+            parts.push(r.subject);
+            existing.subjectName = parts.join(', ');
+          }
+        }
+      }
+
       setStudents(tutorStudents);
     } catch (err) {
       console.log('Error loading data:', err.message);
@@ -397,7 +465,7 @@ export default function TutorDashboard({ navigation, route }) {
         endTime: s.endTime,
       }));
       const res = await saveTutorFlexibleHours(tutorId, payload);
-      const saved = normalizeFlexibleHoursList(res?.data ?? payload);
+      const saved = normalizeFlexibleHoursList(firstDefined([res?.data], payload));
       setFlexibleHours(saved);
       setHoursModalVisible(false);
       Alert.alert(
@@ -417,6 +485,8 @@ export default function TutorDashboard({ navigation, route }) {
     }
   };
 
+  // Reload data whenever this screen comes back into focus.
+  // useFocusEffect requires its callback to be wrapped in useCallback.
   useFocusEffect(
     useCallback(() => {
       loadData();
@@ -429,52 +499,83 @@ export default function TutorDashboard({ navigation, route }) {
   };
 
   // ── Requests Counts ─────────────────────────────────
-  const requestCounts = useMemo(() => {
-    const pending = requests.filter((r) => r.status === 'pending').length;
-    const acceptedInRequests = requests.filter((r) => r.status === 'accepted').length;
-    const acceptedFromStudents = students.reduce(
-      (sum, s) => sum + (Number(s.acceptedRequests) || 1),
-      0
-    );
+  function calculateRequestCounts() {
+    let pending = 0;
+    let acceptedInRequests = 0;
+    let rejected = 0;
+
+    for (let i = 0; i < requests.length; i++) {
+      const status = requests[i].status;
+      if (status === 'pending') pending += 1;
+      else if (status === 'accepted') acceptedInRequests += 1;
+      else if (status === 'rejected') rejected += 1;
+    }
+
+    let acceptedFromStudents = 0;
+    for (let i = 0; i < students.length; i++) {
+      acceptedFromStudents += Number(students[i].acceptedRequests) || 1;
+    }
+
     const accepted = Math.max(acceptedInRequests, acceptedFromStudents);
-    const rejected = requests.filter((r) => r.status === 'rejected').length;
     return { all: requests.length, pending, accepted, rejected };
-  }, [requests, students]);
+  }
+
+  const requestCounts = calculateRequestCounts();
 
   // ── Filtered Requests ───────────────────────────────
-  const filteredRequests = useMemo(() => {
-    return requests.filter((item) => {
+  function getFilteredRequests() {
+    const result = [];
+    const searchQuery = requestSearch.toLowerCase();
+    const hasSearch = requestSearch.trim().length > 0;
+
+    for (let i = 0; i < requests.length; i++) {
+      const item = requests[i];
       // Status filter
       if (requestFilter !== 'all' && item.status !== requestFilter) {
-        return false;
+        continue;
       }
       // Text search
-      if (requestSearch.trim()) {
-        const q = requestSearch.toLowerCase();
-        const matchStudent = item.studentName?.toLowerCase().includes(q);
-        const matchParent = item.parentName?.toLowerCase().includes(q);
-        const matchSubject = item.subject?.toLowerCase().includes(q);
-        const matchClass = item.className?.toLowerCase().includes(q);
-        return matchStudent || matchParent || matchSubject || matchClass;
+      if (hasSearch) {
+        const matchStudent = item.studentName?.toLowerCase().includes(searchQuery);
+        const matchParent = item.parentName?.toLowerCase().includes(searchQuery);
+        const matchSubject = item.subject?.toLowerCase().includes(searchQuery);
+        const matchClass = item.className?.toLowerCase().includes(searchQuery);
+        if (!matchStudent && !matchParent && !matchSubject && !matchClass) {
+          continue;
+        }
       }
-      return true;
-    });
-  }, [requests, requestFilter, requestSearch]);
+      result.push(item);
+    }
+
+    return result;
+  }
+
+  const filteredRequests = getFilteredRequests();
 
   // ── Filtered Students ───────────────────────────────
-  const filteredStudents = useMemo(() => {
-    return students.filter((item) => {
+  function getFilteredStudents() {
+    const result = [];
+    const searchQuery = studentSearch.toLowerCase();
+    const hasSearch = studentSearch.trim().length > 0;
+
+    for (let i = 0; i < students.length; i++) {
+      const item = students[i];
       // Text search
-      if (studentSearch.trim()) {
-        const q = studentSearch.toLowerCase();
-        const matchName = item.sname?.toLowerCase().includes(q);
-        const matchClass = item.className?.toLowerCase().includes(q);
-        const matchId = String(item.sid).includes(q);
-        return matchName || matchClass || matchId;
+      if (hasSearch) {
+        const matchName = item.sname?.toLowerCase().includes(searchQuery);
+        const matchClass = item.className?.toLowerCase().includes(searchQuery);
+        const matchId = String(item.sid).includes(searchQuery);
+        if (!matchName && !matchClass && !matchId) {
+          continue;
+        }
       }
-      return true;
-    });
-  }, [students, studentSearch]);
+      result.push(item);
+    }
+
+    return result;
+  }
+
+  const filteredStudents = getFilteredStudents();
 
   // ── Request Actions (Accept / Reject) ───────────────
   const handleAcceptRequest = (req) => {
@@ -678,28 +779,35 @@ export default function TutorDashboard({ navigation, route }) {
       const rows = toRows(res.data);
 
       // lowercase and strip all whitespace so "Home Work" == "HomeWork"
-      const norm = (v) => String(v ?? '').toLowerCase().replace(/\s+/g, '');
-      const targetSid = Number(student?.sid ?? student?.studentId ?? 0);
-      const studentName = norm(student?.sname ?? student?.studentName);
+      const norm = (v) => String(firstDefined([v], '')).toLowerCase().replace(/\s+/g, '');
+      const targetSid = Number(firstDefined([student?.sid, student?.studentId], 0));
+      const studentName = norm(firstDefined([student?.sname, student?.studentName], ''));
       const wantedCategory = norm(category);
 
-      const filtered = rows
-        .filter((e) => {
-          const entrySid = Number(e.Sid ?? e.sid ?? e.Stid ?? e.stid ?? 0);
-          const entryName = norm(e.StudentName ?? e.studentName);
-          const entryCategory = norm(e.Category ?? e.category);
-          const matchesStudent =
-            targetSid > 0 && entrySid > 0
-              ? entrySid === targetSid
-              : entryName === studentName;
-          return matchesStudent && entryCategory === wantedCategory;
-        })
-        .sort((a, b) => {
-          const dateDiff =
-            new Date(b.DDate ?? b.ddate ?? 0) - new Date(a.DDate ?? a.ddate ?? 0);
-          if (dateDiff !== 0) return dateDiff;
-          return Number(b.Did ?? b.did ?? 0) - Number(a.Did ?? a.did ?? 0);
-        });
+      const filtered = [];
+      for (let i = 0; i < rows.length; i++) {
+        const e = rows[i];
+        const entrySid = Number(firstDefined([e.Sid, e.sid, e.Stid, e.stid], 0));
+        const entryName = norm(firstDefined([e.StudentName, e.studentName], ''));
+        const entryCategory = norm(firstDefined([e.Category, e.category], ''));
+        const matchesStudent =
+          targetSid > 0 && entrySid > 0
+            ? entrySid === targetSid
+            : entryName === studentName;
+        if (matchesStudent && entryCategory === wantedCategory) {
+          filtered.push(e);
+        }
+      }
+
+      filtered.sort((a, b) => {
+        const dateA = firstDefined([a.DDate, a.ddate], 0);
+        const dateB = firstDefined([b.DDate, b.ddate], 0);
+        const dateDiff = new Date(dateB) - new Date(dateA);
+        if (dateDiff !== 0) return dateDiff;
+        const idA = Number(firstDefined([a.Did, a.did], 0));
+        const idB = Number(firstDefined([b.Did, b.did], 0));
+        return idB - idA;
+      });
 
       setDiaryEntries(filtered);
     } catch (err) {
@@ -718,22 +826,32 @@ export default function TutorDashboard({ navigation, route }) {
     }
   };
 
-  const assignedDiarySubjects = useMemo(() => {
-    const raw = selectedStudentForDiary?.subjectName || selectedStudentForDiary?.subject || '';
-    return String(raw)
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }, [selectedStudentForDiary]);
+  const rawAssignedSubjects =
+    selectedStudentForDiary?.subjectName || selectedStudentForDiary?.subject || '';
+  const assignedDiarySubjects = String(rawAssignedSubjects)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
-  const visibleDiaryEntries = useMemo(() => {
-    if (selectedDiarySubject === 'all') return diaryEntries;
+  function getVisibleDiaryEntries() {
+    if (selectedDiarySubject === 'all') {
+      return diaryEntries;
+    }
     const wanted = selectedDiarySubject.toLowerCase();
-    return diaryEntries.filter((e) => {
-      const sname = String(e.SubjectName ?? e.subjectName ?? '').trim().toLowerCase();
-      return sname === wanted;
-    });
-  }, [diaryEntries, selectedDiarySubject]);
+    const result = [];
+    for (let i = 0; i < diaryEntries.length; i++) {
+      const e = diaryEntries[i];
+      const sname = String(firstDefined([e.SubjectName, e.subjectName], ''))
+        .trim()
+        .toLowerCase();
+      if (sname === wanted) {
+        result.push(e);
+      }
+    }
+    return result;
+  }
+
+  const visibleDiaryEntries = getVisibleDiaryEntries();
 
   // ── Logout ──────────────────────────────────────────
   const handleLogout = () => {
@@ -751,6 +869,211 @@ export default function TutorDashboard({ navigation, route }) {
       },
     ]);
   };
+
+  // ── Button Helpers for Modals and Tabs ──────────────
+  function handleShowParentContact(item) {
+    Alert.alert(
+      'Parent Contact Details',
+      `Name: ${item.parentName}\nPhone: ${item.parentPhone}\nSchedule: ${item.schedule}`
+    );
+  }
+
+  function handleSelectStudentsTab() {
+    setActiveTab('students');
+    loadData();
+  }
+
+  function handleCloseDiaryModal() {
+    stopVoicePlayback();
+    setDiaryModalVisible(false);
+  }
+
+  function handleOpenFullDiaryFromModal() {
+    stopVoicePlayback();
+    setDiaryModalVisible(false);
+    if (selectedStudentForDiary) {
+      openStudentDiaryScreen(selectedStudentForDiary);
+    }
+  }
+
+  function handleRemarkAdded(did) {
+    setDiaryEntries((prev) =>
+      prev.map((entry) => {
+        const entryDid = Number(firstDefined([entry.Did, entry.did], 0));
+        if (entryDid === Number(did)) {
+          const currentCount = Number(firstDefined([entry.RemarkCount, entry.remarkCount], 0));
+          return {
+            ...entry,
+            RemarkCount: currentCount + 1,
+          };
+        }
+        return entry;
+      })
+    );
+  }
+
+  function handleSelectTimeOption(item) {
+    if (timePickerTarget === 'start') {
+      setCustomStartTime(item.timeSpan);
+      if (toMinutes(customEndTime) <= toMinutes(item.timeSpan)) {
+        const nextIdx = CUSTOM_TIME_OPTIONS.findIndex(
+          (o) => toMinutes(o.timeSpan) >= toMinutes(item.timeSpan) + 60
+        );
+        if (nextIdx >= 0) {
+          setCustomEndTime(CUSTOM_TIME_OPTIONS[nextIdx].timeSpan);
+        }
+      }
+    } else {
+      setCustomEndTime(item.timeSpan);
+    }
+    setTimePickerTarget(null);
+  }
+
+  function renderTimeOption({ item }) {
+    const active =
+      timePickerTarget === 'start'
+        ? customStartTime === item.timeSpan
+        : customEndTime === item.timeSpan;
+
+    return (
+      <TouchableOpacity
+        style={[
+          styles.timeOptionRow,
+          active && styles.timeOptionRowActive,
+        ]}
+        onPress={() => handleSelectTimeOption(item)}
+      >
+        <Text
+          style={[
+            styles.timeOptionText,
+            active && styles.timeOptionTextActive,
+          ]}
+        >
+          {item.label}
+        </Text>
+      </TouchableOpacity>
+    );
+  }
+
+  function renderDiaryEntryCard(item, idx) {
+    const ddate = firstDefined([item.DDate, item.ddate], undefined);
+    const parsed = ddate ? new Date(ddate) : null;
+    const classLine = [
+      firstDefined([item.ClassName, item.className], undefined),
+      firstDefined([item.ClassSection, item.classSection], undefined),
+    ]
+      .filter(Boolean)
+      .join(' - ');
+    const diaryId = firstDefined([item.Did, item.did], undefined);
+    const teacherName = firstDefined([item.TeacherName, item.teacherName], '');
+    const descText = String(firstDefined([item.Description, item.description], '')).trim();
+    const hasVoice = Boolean(getVoicePath(item));
+    const isThisPlaying = playingDid === diaryId;
+    const totalSecs =
+      isThisPlaying && playDuration > 0
+        ? Math.round(playDuration / 1000)
+        : getVoiceDurationSeconds(item);
+    const currentSecs = isThisPlaying ? Math.round(playPosition / 1000) : 0;
+    const metaLine = [teacherName, classLine].filter(Boolean).join(' • ');
+    const subjectTitle = firstDefined([item.SubjectName, item.subjectName], 'Subject');
+    const remarkCount = Number(firstDefined([item.RemarkCount, item.remarkCount], 0));
+    const remarkLabel = remarkCount > 0 ? `💬 Remarks (${remarkCount})` : '💬 Remarks';
+
+    let descriptionElement = null;
+    if (descText) {
+      descriptionElement = <Text style={styles.diaryDesc}>{descText}</Text>;
+    } else if (!hasVoice) {
+      descriptionElement = <Text style={styles.diaryDesc}>No description</Text>;
+    }
+
+    let playButtonLabel = '▶ Listen Voice';
+    if (isThisPlaying && isPlaying) {
+      playButtonLabel = '⏸ Pause';
+    } else if (isThisPlaying) {
+      playButtonLabel = '▶ Resume';
+    }
+
+    let voiceTimerLabel = '🎤 Voice note';
+    if (isThisPlaying) {
+      voiceTimerLabel = `${formatVoiceTime(currentSecs)} / ${formatVoiceTime(totalSecs)}`;
+    } else if (totalSecs > 0) {
+      voiceTimerLabel = `🎤 ${formatVoiceTime(totalSecs)}`;
+    }
+
+    return (
+      <View key={firstDefined([diaryId], idx)} style={styles.diaryCard}>
+        <View style={styles.diaryCardHeader}>
+          <Text style={styles.diarySubject}>{subjectTitle}</Text>
+          {parsed && !Number.isNaN(parsed.getTime()) ? (
+            <Text style={styles.diaryDate}>{parsed.toLocaleDateString()}</Text>
+          ) : null}
+        </View>
+        {descriptionElement}
+        {hasVoice ? (
+          <View style={styles.voiceBox}>
+            <TouchableOpacity
+              style={[
+                styles.voicePlayBtn,
+                isThisPlaying && isPlaying && styles.voicePlayBtnActive,
+              ]}
+              onPress={() => toggleVoicePlayback(item)}
+            >
+              <Text style={styles.voicePlayBtnText}>{playButtonLabel}</Text>
+            </TouchableOpacity>
+            <Text style={styles.voiceTimerText}>{voiceTimerLabel}</Text>
+            {isThisPlaying ? (
+              <TouchableOpacity style={styles.voiceStopBtn} onPress={stopVoicePlayback}>
+                <Text style={styles.voiceStopBtnText}>■</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+        {metaLine ? <Text style={styles.diaryTeacher}>{metaLine}</Text> : null}
+        {diaryCategory === 'Note' ? (
+          <TouchableOpacity
+            style={styles.noteRemarksBtn}
+            onPress={() => setSelectedNoteForRemarks(item)}
+          >
+            <Text style={styles.noteRemarksBtnText}>{remarkLabel}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    );
+  }
+
+  function renderDiaryModalContent() {
+    if (loadingDiary) {
+      return (
+        <View style={styles.modalLoader}>
+          <ActivityIndicator size="small" color="#2563EB" />
+          <Text style={styles.loadingText}>Fetching diary entries...</Text>
+        </View>
+      );
+    }
+
+    if (visibleDiaryEntries.length === 0) {
+      return (
+        <View style={styles.modalEmpty}>
+          <Text style={styles.modalEmptyIcon}>📝</Text>
+          <Text style={styles.modalEmptyTitle}>No {diaryCategory} Today</Text>
+          <Text style={styles.modalEmptyText}>
+            {selectedDiarySubject !== 'all'
+              ? `No ${diaryCategory.toLowerCase()} posted today for ${selectedDiarySubject}.`
+              : `No ${diaryCategory.toLowerCase()} posted today for your assigned subject(s).`}
+          </Text>
+        </View>
+      );
+    }
+
+    return (
+      <ScrollView
+        style={styles.modalScroll}
+        contentContainerStyle={{ paddingBottom: 16 }}
+      >
+        {visibleDiaryEntries.map(renderDiaryEntryCard)}
+      </ScrollView>
+    );
+  }
 
   // ── Render Request Card ─────────────────────────────
   const renderRequestItem = ({ item }) => {
@@ -791,7 +1114,7 @@ export default function TutorDashboard({ navigation, route }) {
                 isRejected && styles.statusTextRejected,
               ]}
             >
-              {isPending ? '● Pending' : isAccepted ? '✓ Accepted' : '✕ Declined'}
+              {getRequestStatusLabel(item.status)}
             </Text>
           </View>
         </View>
@@ -866,12 +1189,7 @@ export default function TutorDashboard({ navigation, route }) {
 
               <TouchableOpacity
                 style={[styles.btn, styles.btnContact]}
-                onPress={() =>
-                  Alert.alert(
-                    'Parent Contact Details',
-                    `Name: ${item.parentName}\nPhone: ${item.parentPhone}\nSchedule: ${item.schedule}`
-                  )
-                }
+                onPress={() => handleShowParentContact(item)}
                 activeOpacity={0.8}
               >
                 <Text style={styles.btnContactText}>📞 Contact</Text>
@@ -1100,10 +1418,7 @@ export default function TutorDashboard({ navigation, route }) {
             styles.segmentBtn,
             activeTab === 'students' && styles.segmentBtnActive,
           ]}
-          onPress={() => {
-            setActiveTab('students');
-            loadData();
-          }}
+          onPress={handleSelectStudentsTab}
           activeOpacity={0.8}
         >
           <Text
@@ -1277,10 +1592,7 @@ export default function TutorDashboard({ navigation, route }) {
         visible={diaryModalVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => {
-          stopVoicePlayback();
-          setDiaryModalVisible(false);
-        }}
+        onRequestClose={handleCloseDiaryModal}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContainer}>
@@ -1302,10 +1614,7 @@ export default function TutorDashboard({ navigation, route }) {
                 </Text>
               </View>
               <TouchableOpacity
-                onPress={() => {
-                  stopVoicePlayback();
-                  setDiaryModalVisible(false);
-                }}
+                onPress={handleCloseDiaryModal}
                 style={styles.modalCloseBtn}
               >
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -1399,125 +1708,12 @@ export default function TutorDashboard({ navigation, route }) {
             </View>
 
             {/* Modal Diary Content */}
-            {loadingDiary ? (
-              <View style={styles.modalLoader}>
-                <ActivityIndicator size="small" color="#2563EB" />
-                <Text style={styles.loadingText}>Fetching diary entries...</Text>
-              </View>
-            ) : visibleDiaryEntries.length === 0 ? (
-              <View style={styles.modalEmpty}>
-                <Text style={styles.modalEmptyIcon}>📝</Text>
-                <Text style={styles.modalEmptyTitle}>No {diaryCategory} Today</Text>
-                <Text style={styles.modalEmptyText}>
-                  {selectedDiarySubject !== 'all'
-                    ? `No ${diaryCategory.toLowerCase()} posted today for ${selectedDiarySubject}.`
-                    : `No ${diaryCategory.toLowerCase()} posted today for your assigned subject(s).`}
-                </Text>
-              </View>
-            ) : (
-              <ScrollView
-                style={styles.modalScroll}
-                contentContainerStyle={{ paddingBottom: 16 }}
-              >
-                {visibleDiaryEntries.map((item, idx) => {
-                  const ddate = item.DDate ?? item.ddate;
-                  const parsed = ddate ? new Date(ddate) : null;
-                  const classLine = [
-                    item.ClassName ?? item.className,
-                    item.ClassSection ?? item.classSection,
-                  ]
-                    .filter(Boolean)
-                    .join(' - ');
-                  const diaryId = item.Did ?? item.did;
-                  const teacherName = item.TeacherName ?? item.teacherName ?? '';
-                  const descText = String(item.Description ?? item.description ?? '').trim();
-                  const hasVoice = Boolean(getVoicePath(item));
-                  const isThisPlaying = playingDid === diaryId;
-                  const totalSecs =
-                    isThisPlaying && playDuration > 0
-                      ? Math.round(playDuration / 1000)
-                      : getVoiceDurationSeconds(item);
-                  const currentSecs = isThisPlaying ? Math.round(playPosition / 1000) : 0;
-                  const metaLine = [teacherName, classLine].filter(Boolean).join(' • ');
-                  return (
-                    <View key={diaryId ?? idx} style={styles.diaryCard}>
-                      <View style={styles.diaryCardHeader}>
-                        <Text style={styles.diarySubject}>
-                          {item.SubjectName ?? item.subjectName ?? 'Subject'}
-                        </Text>
-                        {parsed && !Number.isNaN(parsed.getTime()) ? (
-                          <Text style={styles.diaryDate}>{parsed.toLocaleDateString()}</Text>
-                        ) : null}
-                      </View>
-                      {descText ? (
-                        <Text style={styles.diaryDesc}>{descText}</Text>
-                      ) : !hasVoice ? (
-                        <Text style={styles.diaryDesc}>No description</Text>
-                      ) : null}
-                      {hasVoice ? (
-                        <View style={styles.voiceBox}>
-                          <TouchableOpacity
-                            style={[
-                              styles.voicePlayBtn,
-                              isThisPlaying && isPlaying && styles.voicePlayBtnActive,
-                            ]}
-                            onPress={() => toggleVoicePlayback(item)}
-                          >
-                            <Text style={styles.voicePlayBtnText}>
-                              {isThisPlaying && isPlaying
-                                ? '⏸ Pause'
-                                : isThisPlaying
-                                  ? '▶ Resume'
-                                  : '▶ Listen Voice'}
-                            </Text>
-                          </TouchableOpacity>
-                          <Text style={styles.voiceTimerText}>
-                            {isThisPlaying
-                              ? `${formatVoiceTime(currentSecs)} / ${formatVoiceTime(totalSecs)}`
-                              : totalSecs > 0
-                                ? `🎤 ${formatVoiceTime(totalSecs)}`
-                                : '🎤 Voice note'}
-                          </Text>
-                          {isThisPlaying ? (
-                            <TouchableOpacity
-                              style={styles.voiceStopBtn}
-                              onPress={stopVoicePlayback}
-                            >
-                              <Text style={styles.voiceStopBtnText}>■</Text>
-                            </TouchableOpacity>
-                          ) : null}
-                        </View>
-                      ) : null}
-                      {metaLine ? <Text style={styles.diaryTeacher}>{metaLine}</Text> : null}
-                      {diaryCategory === 'Note' ? (
-                        <TouchableOpacity
-                          style={styles.noteRemarksBtn}
-                          onPress={() => setSelectedNoteForRemarks(item)}
-                        >
-                          <Text style={styles.noteRemarksBtnText}>
-                            💬 Remarks
-                            {Number(item.RemarkCount ?? item.remarkCount ?? 0) > 0
-                              ? ` (${Number(item.RemarkCount ?? item.remarkCount)})`
-                              : ''}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  );
-                })}
-              </ScrollView>
-            )}
+            {renderDiaryModalContent()}
 
             {/* Open Full Screen Button */}
             <TouchableOpacity
               style={styles.modalFullBtn}
-              onPress={() => {
-                stopVoicePlayback();
-                setDiaryModalVisible(false);
-                if (selectedStudentForDiary) {
-                  openStudentDiaryScreen(selectedStudentForDiary);
-                }
-              }}
+              onPress={handleOpenFullDiaryFromModal}
             >
               <Text style={styles.modalFullBtnText}>
                 Open Full Diary Screen ↗
@@ -1535,18 +1731,7 @@ export default function TutorDashboard({ navigation, route }) {
         authorRole="tutor"
         authorId={tutorId}
         authorName={tutorName}
-        onRemarkAdded={(did) => {
-          setDiaryEntries((prev) =>
-            prev.map((entry) =>
-              Number(entry.Did ?? entry.did) === Number(did)
-                ? {
-                    ...entry,
-                    RemarkCount: Number(entry.RemarkCount ?? entry.remarkCount ?? 0) + 1,
-                  }
-                : entry
-            )
-          );
-        }}
+        onRemarkAdded={handleRemarkAdded}
       />
 
       {/* ── SET FLEXIBLE HOURS MODAL ── */}
@@ -1713,45 +1898,7 @@ export default function TutorDashboard({ navigation, route }) {
                 <FlatList
                   data={CUSTOM_TIME_OPTIONS}
                   keyExtractor={(item) => item.timeSpan}
-                  renderItem={({ item }) => {
-                    const active =
-                      timePickerTarget === 'start'
-                        ? customStartTime === item.timeSpan
-                        : customEndTime === item.timeSpan;
-                    return (
-                      <TouchableOpacity
-                        style={[
-                          styles.timeOptionRow,
-                          active && styles.timeOptionRowActive,
-                        ]}
-                        onPress={() => {
-                          if (timePickerTarget === 'start') {
-                            setCustomStartTime(item.timeSpan);
-                            if (toMinutes(customEndTime) <= toMinutes(item.timeSpan)) {
-                              const nextIdx = CUSTOM_TIME_OPTIONS.findIndex(
-                                (o) => toMinutes(o.timeSpan) >= toMinutes(item.timeSpan) + 60
-                              );
-                              if (nextIdx >= 0) {
-                                setCustomEndTime(CUSTOM_TIME_OPTIONS[nextIdx].timeSpan);
-                              }
-                            }
-                          } else {
-                            setCustomEndTime(item.timeSpan);
-                          }
-                          setTimePickerTarget(null);
-                        }}
-                      >
-                        <Text
-                          style={[
-                            styles.timeOptionText,
-                            active && styles.timeOptionTextActive,
-                          ]}
-                        >
-                          {item.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  }}
+                  renderItem={renderTimeOption}
                 />
               </View>
             </TouchableOpacity>

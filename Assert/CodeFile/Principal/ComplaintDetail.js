@@ -15,21 +15,28 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { deleteComplaint, updateComplaintStatus } from '../../services/api';
 import StudentAvatar from '../StudentAvatar';
 
-const getField = (obj, ...keys) => {
-    for (const k of keys) {
-        if (obj?.[k] !== undefined && obj?.[k] !== null && obj?.[k] !== '') {
-            return obj[k];
+// Returns the first matching field value that is not empty, null, or undefined
+function getField(obj, ...keys) {
+    for (let i = 0; i < keys.length; i += 1) {
+        const key = keys[i];
+        if (obj && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
+            return obj[key];
         }
     }
     return '';
-};
+}
 
-const formatDate = (raw) => {
-    if (!raw) return '—';
+// Formats a raw date string into a readable label like "Oct 11, 2023"
+function formatDate(raw) {
+    if (!raw) {
+        return '—';
+    }
     const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+    if (Number.isNaN(d.getTime())) {
+        return String(raw).slice(0, 10);
+    }
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-};
+}
 
 export default function ComplaintDetailScreen({ route, navigation }) {
     const complaint = route?.params?.complaint || {};
@@ -56,63 +63,94 @@ export default function ComplaintDetailScreen({ route, navigation }) {
     const description = getField(complaint, 'description', 'Description') || '—';
     const submittedOn = formatDate(getField(complaint, 'cdate', 'Cdate', 'submittedOn'));
 
-    const handleMarkResolved = () => {
-        if (!cid) return;
+    let sentToText = complaintTo;
+    if (complaintTo === 'Teacher' && targetTeacher) {
+        sentToText = targetTeacher + ' (Teacher)';
+    }
+
+    let submittedDateText = submittedOn;
+    if (cid) {
+        submittedDateText = submittedOn + ' • #' + cid;
+    }
+
+    let resolveButtonText = 'Mark as Resolved';
+    if (isResolved) {
+        resolveButtonText = '✓ Marked as Resolved';
+    }
+
+    let resolveButtonOpacity = 0.8;
+    if (isResolved) {
+        resolveButtonOpacity = 1;
+    }
+
+    function handleGoBack() {
+        if (navigation) {
+            navigation.goBack();
+        }
+    }
+
+    async function confirmMarkResolved() {
+        try {
+            setSaving(true);
+            await updateComplaintStatus(cid, 'Resolved', reply.trim() || null);
+            setStatus('Resolved');
+            Alert.alert('Success', 'Complaint marked as resolved.');
+        } catch (err) {
+            let errorMessage = 'Unable to update complaint status.';
+            if (err?.response?.data?.message) {
+                errorMessage = err.response.data.message;
+            }
+            Alert.alert('Error', errorMessage);
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    function handleMarkResolved() {
+        if (!cid) {
+            return;
+        }
         Alert.alert(
             'Mark as Resolved',
             'Are you sure you want to mark this complaint as resolved?',
             [
                 { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Confirm',
-                    onPress: async () => {
-                        try {
-                            setSaving(true);
-                            await updateComplaintStatus(cid, 'Resolved', reply.trim() || null);
-                            setStatus('Resolved');
-                            Alert.alert('Success', 'Complaint marked as resolved.');
-                        } catch (err) {
-                            Alert.alert(
-                                'Error',
-                                err?.response?.data?.message || 'Unable to update complaint status.'
-                            );
-                        } finally {
-                            setSaving(false);
-                        }
-                    },
-                },
+                { text: 'Confirm', onPress: confirmMarkResolved },
             ]
         );
-    };
+    }
 
-    const handleDelete = () => {
-        if (!cid) return;
+    async function confirmDelete() {
+        try {
+            setSaving(true);
+            await deleteComplaint(cid);
+            if (navigation) {
+                navigation.goBack();
+            }
+        } catch (err) {
+            let errorMessage = 'Unable to delete complaint.';
+            if (err?.response?.data?.message) {
+                errorMessage = err.response.data.message;
+            }
+            Alert.alert('Error', errorMessage);
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    function handleDelete() {
+        if (!cid) {
+            return;
+        }
         Alert.alert(
             'Delete Complaint',
             'Are you sure you want to delete this complaint? This action cannot be undone.',
             [
                 { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: async () => {
-                        try {
-                            setSaving(true);
-                            await deleteComplaint(cid);
-                            navigation?.goBack();
-                        } catch (err) {
-                            Alert.alert(
-                                'Error',
-                                err?.response?.data?.message || 'Unable to delete complaint.'
-                            );
-                        } finally {
-                            setSaving(false);
-                        }
-                    },
-                },
+                { text: 'Delete', style: 'destructive', onPress: confirmDelete },
             ]
         );
-    };
+    }
 
     return (
         <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -121,7 +159,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
             <View style={styles.header}>
                 <TouchableOpacity
                     style={styles.headerBtn}
-                    onPress={() => navigation?.goBack()}
+                    onPress={handleGoBack}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                     <Text style={styles.backArrow}>←</Text>
@@ -138,7 +176,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                 <View style={styles.submittedCard}>
                     <View>
                         <Text style={styles.submittedLabel}>SUBMITTED ON</Text>
-                        <Text style={styles.submittedDate}>{submittedOn}{cid ? ` • #${cid}` : ''}</Text>
+                        <Text style={styles.submittedDate}>{submittedDateText}</Text>
                     </View>
                     <View style={[styles.badge, isResolved ? styles.badgeResolved : styles.badgePending]}>
                         <Text style={[styles.badgeText, isResolved ? styles.badgeTextResolved : styles.badgeTextPending]}>
@@ -174,9 +212,7 @@ export default function ComplaintDetailScreen({ route, navigation }) {
                         <View style={styles.infoCol}>
                             <Text style={styles.infoLabel}>SENT TO</Text>
                             <Text style={styles.infoValue}>
-                                {complaintTo === 'Teacher' && targetTeacher
-                                    ? `${targetTeacher} (Teacher)`
-                                    : complaintTo}
+                                {sentToText}
                             </Text>
                         </View>
                     </View>
@@ -236,15 +272,15 @@ export default function ComplaintDetailScreen({ route, navigation }) {
 
                 <TouchableOpacity
                     style={[styles.resolveBtn, isResolved && styles.resolveBtnDone]}
-                    onPress={!isResolved ? handleMarkResolved : undefined}
+                    onPress={isResolved ? undefined : handleMarkResolved}
                     disabled={saving || isResolved}
-                    activeOpacity={isResolved ? 1 : 0.8}
+                    activeOpacity={resolveButtonOpacity}
                 >
                     {saving ? (
                         <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
                         <Text style={styles.resolveBtnText}>
-                            {isResolved ? '✓ Marked as Resolved' : 'Mark as Resolved'}
+                            {resolveButtonText}
                         </Text>
                     )}
                 </TouchableOpacity>

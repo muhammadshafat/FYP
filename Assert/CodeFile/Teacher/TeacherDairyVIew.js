@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,11 +23,110 @@ import StudentAvatar from '../StudentAvatar';
 
 const audioPlayer = Sound;
 
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0, false, and '' valid)
+const firstDefined = (values, fallback) => {
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== null && values[i] !== undefined) {
+      return values[i];
+    }
+  }
+  return fallback;
+};
+
+const getDiaryRows = (responseData) => {
+  if (Array.isArray(responseData)) {
+    return responseData;
+  }
+  if (Array.isArray(responseData?.data)) {
+    return responseData.data;
+  }
+  return [];
+};
+
+const getSubjectTagLabel = (item, isNote, isSubjectNote) => {
+  if (isNote) {
+    if (isSubjectNote) {
+      return `Subject: ${item.sname || 'Subject'}`;
+    }
+    return 'General Note';
+  }
+  return item.sname || 'Subject';
+};
+
+const getFooterCategoryLabel = (item, isNote, isSubjectNote) => {
+  if (isNote) {
+    if (isSubjectNote) {
+      return 'Note • Parent & Subject Tutor';
+    }
+    return 'Note • Parent & Teacher Only';
+  }
+  return item.category || 'Diary';
+};
+
+// Group notes into batches so each sent note shows live parent response counts
+const buildNoteBatches = (allDiaries) => {
+  const groupsByKey = {};
+  const groupList = []; // Keeps the exact insertion order
+
+  for (let i = 0; i < allDiaries.length; i++) {
+    const note = allDiaries[i];
+    if (String(note.category || '').toLowerCase() !== 'note') {
+      continue;
+    }
+
+    const key = String(note.batchKey || `single_${note.did}`);
+    if (!Object.prototype.hasOwnProperty.call(groupsByKey, key)) {
+      const newGroup = {
+        batchKey: key,
+        description: note.description || 'Voice / Note',
+        cname: note.cname || 'Class',
+        section: note.section || '',
+        sname: note.sname || 'General Note',
+        noteType: note.noteType || 'general',
+        ddate: note.ddate,
+        items: [],
+      };
+      groupsByKey[key] = newGroup;
+      groupList.push(newGroup);
+    }
+    groupsByKey[key].items.push(note);
+  }
+
+  const result = [];
+  for (let i = 0; i < groupList.length; i++) {
+    const group = groupList[i];
+    let completedCount = 0;
+    let repliedCount = 0;
+
+    for (let j = 0; j < group.items.length; j++) {
+      const item = group.items[j];
+      const statusLower = String(item.noteStatus || '').toLowerCase();
+      if (statusLower === 'completed') {
+        completedCount++;
+      }
+      if (Number(item.parentRemarkCount || 0) > 0 || statusLower === 'parent replied') {
+        repliedCount++;
+      }
+    }
+
+    result.push({
+      ...group,
+      totalCount: group.items.length,
+      completedCount,
+      repliedCount,
+      pendingCount: group.items.length - completedCount,
+    });
+  }
+
+  return result;
+};
+
 const getVoicePath = (item) =>
   item?.voiceNote || item?.VoiceNote || item?.voiceUrl || item?.VoiceUrl || null;
 
 const getVoiceDurationSeconds = (item) => {
-  const secs = Number(item?.voiceDuration ?? item?.VoiceDuration);
+  const secs = Number(firstDefined([item?.voiceDuration, item?.VoiceDuration], undefined));
   return Number.isFinite(secs) && secs > 0 ? secs : 0;
 };
 
@@ -58,6 +157,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
   const tid = Number(teacher?.tid);
   const tname = teacher?.tname || 'Teacher';
 
+  // State variables
   const [viewTab, setViewTab] = useState('all'); // 'all' | 'followup'
   const [diaries, setDiaries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -66,6 +166,8 @@ const TeacherDiaryView = ({ navigation, route }) => {
   const [playingDid, setPlayingDid] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [busyKey, setBusyKey] = useState(null);
+
+  // Voice playback helpers
 
   const stopPlayback = async () => {
     audioPlayer.removePlayBackListener();
@@ -90,7 +192,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
   const toggleVoicePlayback = async (item) => {
     const voiceUrl = getVoiceUrl(getVoicePath(item));
     if (!voiceUrl) return;
-    const diaryId = item.did ?? item.Did;
+    const diaryId = firstDefined([item.did, item.Did], undefined);
     try {
       if (playingDid === diaryId) {
         if (isPlaying) {
@@ -120,10 +222,33 @@ const TeacherDiaryView = ({ navigation, route }) => {
     }
   };
 
+  // Navigation and tab handlers
   const handleGoBack = () => {
     navigation.navigate('teacherdashboard', { teacher });
   };
 
+  const handleShowAllTab = () => {
+    setViewTab('all');
+  };
+
+  const handleShowFollowupTab = () => {
+    setViewTab('followup');
+  };
+
+  const handleCloseRemarksModal = () => {
+    setSelectedNoteForRemarks(null);
+  };
+
+  const handleRefresh = () => {
+    fetchDiaries(true);
+  };
+
+  const getItemKey = (item, index) => {
+    return String(firstDefined([item.did], index));
+  };
+
+  // Load diaries from backend
+  // Kept in useCallback because it is used in the useEffect dependency array below.
   const fetchDiaries = useCallback(async (isRefresh = false) => {
     if (!tid || Number.isNaN(tid)) {
       setLoading(false);
@@ -136,15 +261,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
       else setLoading(true);
 
       const res = await getTeacherDiaries(tid);
-      const responseData = res?.data;
-
-      setDiaries(
-        Array.isArray(responseData)
-          ? responseData
-          : Array.isArray(responseData?.data)
-            ? responseData.data
-            : []
-      );
+      setDiaries(getDiaryRows(res?.data));
     } catch (err) {
       Alert.alert(
         'Error',
@@ -163,46 +280,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
   }, [fetchDiaries]);
 
   // Group Notes into Batches for the "Note Follow-Up & Resend" tab
-  const noteBatches = useMemo(() => {
-    const notesOnly = diaries.filter(
-      (d) => String(d.category || '').toLowerCase() === 'note'
-    );
-    const map = new Map();
-    notesOnly.forEach((n) => {
-      const key = String(n.batchKey || `single_${n.did}`);
-      if (!map.has(key)) {
-        map.set(key, {
-          batchKey: key,
-          description: n.description || 'Voice / Note',
-          cname: n.cname || 'Class',
-          section: n.section || '',
-          sname: n.sname || 'General Note',
-          noteType: n.noteType || 'general',
-          ddate: n.ddate,
-          items: [],
-        });
-      }
-      map.get(key).items.push(n);
-    });
-    return Array.from(map.values()).map((group) => {
-      const completedCount = group.items.filter(
-        (i) => String(i.noteStatus || '').toLowerCase() === 'completed'
-      ).length;
-      const repliedCount = group.items.filter(
-        (i) =>
-          Number(i.parentRemarkCount || 0) > 0 ||
-          String(i.noteStatus || '').toLowerCase() === 'parent replied'
-      ).length;
-      const pendingCount = group.items.length - completedCount;
-      return {
-        ...group,
-        totalCount: group.items.length,
-        completedCount,
-        repliedCount,
-        pendingCount,
-      };
-    });
-  }, [diaries]);
+  const noteBatches = buildNoteBatches(diaries);
 
   const formatTime = (date) => {
     if (!date) return '';
@@ -217,18 +295,19 @@ const TeacherDiaryView = ({ navigation, route }) => {
     return section ? `${className} (${section})` : className;
   };
 
+  // Note action handlers
   const handleRemarkAdded = (did) => {
     setDiaries((prev) =>
       prev.map((d) =>
-        Number(d.did ?? d.Did) === Number(did)
-          ? { ...d, remarkCount: Number(d.remarkCount ?? 0) + 1 }
+        Number(firstDefined([d.did, d.Did], undefined)) === Number(did)
+          ? { ...d, remarkCount: Number(firstDefined([d.remarkCount], 0)) + 1 }
           : d
       )
     );
   };
 
   const handleToggleNoteStatus = async (item) => {
-    const did = Number(item.did ?? item.Did);
+    const did = Number(firstDefined([item.did, item.Did], undefined));
     const isDone = String(item.noteStatus || '').toLowerCase() === 'completed';
     const nextStatus = isDone ? 'Pending' : 'Completed';
     setBusyKey(`st-${did}`);
@@ -236,7 +315,9 @@ const TeacherDiaryView = ({ navigation, route }) => {
       await updateTeacherNoteStatus(did, nextStatus);
       setDiaries((prev) =>
         prev.map((d) =>
-          Number(d.did ?? d.Did) === did ? { ...d, noteStatus: nextStatus } : d
+          Number(firstDefined([d.did, d.Did], undefined)) === did
+            ? { ...d, noteStatus: nextStatus }
+            : d
         )
       );
     } catch (err) {
@@ -247,7 +328,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
   };
 
   const handleResendSingle = (item) => {
-    const did = Number(item.did ?? item.Did);
+    const did = Number(firstDefined([item.did, item.Did], undefined));
     Alert.alert(
       'Resend Note',
       `Resend this note to ${item.studentName ? `${item.studentName}'s parent` : 'the parent'}?`,
@@ -297,15 +378,21 @@ const TeacherDiaryView = ({ navigation, route }) => {
     );
   };
 
+  // Render single diary card
   const renderDiary = ({ item }) => {
     const isNote = String(item.category || '').toLowerCase() === 'note';
     const noteType = String(item.noteType || 'general').toLowerCase();
     const isSubjectNote = isNote && noteType === 'subject';
-    const remarkCount = Number(item.remarkCount ?? 0);
-    const resendCount = Number(item.resendCount ?? 0);
+    const remarkCount = Number(firstDefined([item.remarkCount], 0));
+    const resendCount = Number(firstDefined([item.resendCount], 0));
     const isDone = String(item.noteStatus || '').toLowerCase() === 'completed';
     const stMeta = getStatusStyle(item.noteStatus);
-    const did = Number(item.did ?? item.Did);
+    const did = Number(firstDefined([item.did, item.Did], undefined));
+    const voicePath = getVoicePath(item);
+    let descriptionText = item.description;
+    if (!descriptionText) {
+      descriptionText = voicePath ? '🎤 Voice note attached' : 'No description';
+    }
 
     return (
       <View style={styles.card}>
@@ -317,17 +404,13 @@ const TeacherDiaryView = ({ navigation, route }) => {
               <Text style={styles.tagBlue}>{getClassSection(item)}</Text>
 
               <Text style={[styles.tagGrey, isSubjectNote && styles.tagSubject]}>
-                {isNote
-                  ? isSubjectNote
-                    ? `Subject: ${item.sname || 'Subject'}`
-                    : 'General Note'
-                  : item.sname || 'Subject'}
+                {getSubjectTagLabel(item, isNote, isSubjectNote)}
               </Text>
 
               {isNote && item.studentName ? (
                 <View style={styles.tagStudentRow}>
                   <StudentAvatar
-                    picture={item.studentPicture ?? item.StudentPicture}
+                    picture={firstDefined([item.studentPicture, item.StudentPicture], undefined)}
                     name={item.studentName}
                     size={22}
                   />
@@ -351,11 +434,9 @@ const TeacherDiaryView = ({ navigation, route }) => {
             <Text style={styles.time}>{formatTime(item.ddate)}</Text>
           </View>
 
-          <Text style={styles.desc}>
-            {item.description || (getVoicePath(item) ? '🎤 Voice note attached' : 'No description')}
-          </Text>
+          <Text style={styles.desc}>{descriptionText}</Text>
 
-          {getVoicePath(item) ? (
+          {voicePath ? (
             <View style={styles.voiceRow}>
               <TouchableOpacity
                 style={styles.voiceBtn}
@@ -376,11 +457,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
 
           <View style={styles.footerRow}>
             <Text style={styles.category}>
-              {isNote
-                ? isSubjectNote
-                  ? 'Note • Parent & Subject Tutor'
-                  : 'Note • Parent & Teacher Only'
-                : item.category || 'Diary'}
+              {getFooterCategoryLabel(item, isNote, isSubjectNote)}
             </Text>
 
             {isNote ? (
@@ -421,6 +498,159 @@ const TeacherDiaryView = ({ navigation, route }) => {
     );
   };
 
+  // Render active tab body
+  const renderContent = () => {
+    if (loading) {
+      return <ActivityIndicator size="large" color="#1976D2" style={styles.loader} />;
+    }
+
+    if (viewTab === 'all') {
+      return (
+        <FlatList
+          data={diaries}
+          keyExtractor={getItemKey}
+          renderItem={renderDiary}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+          }
+          ListEmptyComponent={<Text style={styles.emptyText}>No diaries found.</Text>}
+          showsVerticalScrollIndicator={false}
+        />
+      );
+    }
+
+    return (
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+        }
+      >
+        {noteBatches.length === 0 ? (
+          <Text style={styles.emptyText}>No notes sent to parents yet.</Text>
+        ) : (
+          noteBatches.map((group) => {
+            const resendingBatch = busyKey === `batch-${group.batchKey}`;
+            return (
+              <View key={group.batchKey} style={styles.batchCard}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.tagBlue}>
+                    {group.cname}
+                    {group.section ? ` (${group.section})` : ''} • {group.sname}
+                  </Text>
+                  <Text style={styles.time}>{formatTime(group.ddate)}</Text>
+                </View>
+
+                <Text style={styles.batchDesc}>{group.description}</Text>
+
+                {/* Live Response Counters */}
+                <View style={styles.counterRow}>
+                  <View style={styles.cPillBlue}>
+                    <Text style={styles.cTxtBlue}>Total: {group.totalCount}</Text>
+                  </View>
+                  <View style={styles.cPillGreen}>
+                    <Text style={styles.cTxtGreen}>✓ Done: {group.completedCount}</Text>
+                  </View>
+                  <View style={styles.cPillAmber}>
+                    <Text style={styles.cTxtAmber}>⏳ Pending: {group.pendingCount}</Text>
+                  </View>
+                  <View style={styles.cPillPurple}>
+                    <Text style={styles.cTxtPurple}>💬 Replied: {group.repliedCount}</Text>
+                  </View>
+                </View>
+
+                {/* Resend to Remaining Pending Parents */}
+                {group.pendingCount > 0 ? (
+                  <TouchableOpacity
+                    style={styles.resendBatchBtn}
+                    onPress={() => handleResendBatchRemaining(group)}
+                    disabled={resendingBatch}
+                  >
+                    {resendingBatch ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.resendBatchBtnText}>
+                        🔁 Resend Note to Remaining ({group.pendingCount} Pending)
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.allDoneBox}>
+                    <Text style={styles.allDoneText}>
+                      ✓ All {group.totalCount} parent(s) marked Completed!
+                    </Text>
+                  </View>
+                )}
+
+                {/* Individual Student / Parent Rows */}
+                {group.items.map((stItem) => {
+                  const isDone = String(stItem.noteStatus || '').toLowerCase() === 'completed';
+                  const stMeta = getStatusStyle(stItem.noteStatus);
+                  const did = Number(stItem.did);
+                  return (
+                    <View
+                      key={did}
+                      style={[styles.stRow, isDone ? styles.stRowDone : styles.stRowPending]}
+                    >
+                      <StudentAvatar
+                        picture={firstDefined([stItem.studentPicture, stItem.StudentPicture], undefined)}
+                        name={stItem.studentName || 'S'}
+                        size={36}
+                      />
+                      <View style={styles.stCopy}>
+                        <Text style={styles.stName}>
+                          {stItem.studentName || 'Student'}
+                          {stItem.parentName ? ` (${stItem.parentName})` : ''}
+                        </Text>
+                        <View style={styles.stBadgesRow}>
+                          <View style={[styles.statusPill, stMeta.pill]}>
+                            <Text style={[styles.statusPillText, stMeta.text]}>{stMeta.label}</Text>
+                          </View>
+                          {Number(stItem.resendCount || 0) > 0 ? (
+                            <Text style={styles.stMetaTxt}>Resent {stItem.resendCount}x</Text>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <View style={styles.stActions}>
+                        <TouchableOpacity
+                          style={styles.remarksBtn}
+                          onPress={() => setSelectedNoteForRemarks(stItem)}
+                        >
+                          <Text style={styles.remarksBtnText}>
+                            💬 {Number(stItem.remarkCount || 0)}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={isDone ? styles.undoStatusBtn : styles.doneStatusBtn}
+                          onPress={() => handleToggleNoteStatus(stItem)}
+                          disabled={busyKey === `st-${did}`}
+                        >
+                          <Text style={isDone ? styles.undoStatusText : styles.doneStatusText}>
+                            {isDone ? 'Undo' : '✓ Done'}
+                          </Text>
+                        </TouchableOpacity>
+                        {!isDone ? (
+                          <TouchableOpacity
+                            style={styles.resendBtn}
+                            onPress={() => handleResendSingle(stItem)}
+                            disabled={busyKey === `rs-${did}`}
+                          >
+                            <Text style={styles.resendBtnText}>🔁</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            );
+          })
+        )}
+      </ScrollView>
+    );
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       {/* HEADER */}
@@ -439,7 +669,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
       <View style={styles.modeRow}>
         <TouchableOpacity
           style={[styles.modeBtn, viewTab === 'all' && styles.modeBtnActive]}
-          onPress={() => setViewTab('all')}
+          onPress={handleShowAllTab}
         >
           <Text style={[styles.modeBtnText, viewTab === 'all' && styles.modeBtnTextActive]}>
             All Diaries ({diaries.length})
@@ -447,7 +677,7 @@ const TeacherDiaryView = ({ navigation, route }) => {
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.modeBtn, viewTab === 'followup' && styles.modeBtnActive]}
-          onPress={() => setViewTab('followup')}
+          onPress={handleShowFollowupTab}
         >
           <Text style={[styles.modeBtnText, viewTab === 'followup' && styles.modeBtnTextActive]}>
             Note Follow-Up & Resend ({noteBatches.length})
@@ -456,156 +686,12 @@ const TeacherDiaryView = ({ navigation, route }) => {
       </View>
 
       {/* CONTENT */}
-      <View style={styles.content}>
-        {loading ? (
-          <ActivityIndicator size="large" color="#1976D2" style={styles.loader} />
-        ) : viewTab === 'all' ? (
-          <FlatList
-            data={diaries}
-            keyExtractor={(item, index) => String(item.did ?? index)}
-            renderItem={renderDiary}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={() => fetchDiaries(true)} />
-            }
-            ListEmptyComponent={<Text style={styles.emptyText}>No diaries found.</Text>}
-            showsVerticalScrollIndicator={false}
-          />
-        ) : (
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={() => fetchDiaries(true)} />
-            }
-          >
-            {noteBatches.length === 0 ? (
-              <Text style={styles.emptyText}>No notes sent to parents yet.</Text>
-            ) : (
-              noteBatches.map((group) => {
-                const resendingBatch = busyKey === `batch-${group.batchKey}`;
-                return (
-                  <View key={group.batchKey} style={styles.batchCard}>
-                    <View style={styles.rowBetween}>
-                      <Text style={styles.tagBlue}>
-                        {group.cname}
-                        {group.section ? ` (${group.section})` : ''} • {group.sname}
-                      </Text>
-                      <Text style={styles.time}>{formatTime(group.ddate)}</Text>
-                    </View>
-
-                    <Text style={styles.batchDesc}>{group.description}</Text>
-
-                    {/* Live Response Counters */}
-                    <View style={styles.counterRow}>
-                      <View style={styles.cPillBlue}>
-                        <Text style={styles.cTxtBlue}>Total: {group.totalCount}</Text>
-                      </View>
-                      <View style={styles.cPillGreen}>
-                        <Text style={styles.cTxtGreen}>✓ Done: {group.completedCount}</Text>
-                      </View>
-                      <View style={styles.cPillAmber}>
-                        <Text style={styles.cTxtAmber}>⏳ Pending: {group.pendingCount}</Text>
-                      </View>
-                      <View style={styles.cPillPurple}>
-                        <Text style={styles.cTxtPurple}>💬 Replied: {group.repliedCount}</Text>
-                      </View>
-                    </View>
-
-                    {/* Resend to Remaining Pending Parents */}
-                    {group.pendingCount > 0 ? (
-                      <TouchableOpacity
-                        style={styles.resendBatchBtn}
-                        onPress={() => handleResendBatchRemaining(group)}
-                        disabled={resendingBatch}
-                      >
-                        {resendingBatch ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <Text style={styles.resendBatchBtnText}>
-                            🔁 Resend Note to Remaining ({group.pendingCount} Pending)
-                          </Text>
-                        )}
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={styles.allDoneBox}>
-                        <Text style={styles.allDoneText}>
-                          ✓ All {group.totalCount} parent(s) marked Completed!
-                        </Text>
-                      </View>
-                    )}
-
-                    {/* Individual Student / Parent Rows */}
-                    {group.items.map((stItem) => {
-                      const isDone = String(stItem.noteStatus || '').toLowerCase() === 'completed';
-                      const stMeta = getStatusStyle(stItem.noteStatus);
-                      const did = Number(stItem.did);
-                      return (
-                        <View
-                          key={did}
-                          style={[styles.stRow, isDone ? styles.stRowDone : styles.stRowPending]}
-                        >
-                          <StudentAvatar
-                            picture={stItem.studentPicture ?? stItem.StudentPicture}
-                            name={stItem.studentName || 'S'}
-                            size={36}
-                          />
-                          <View style={styles.stCopy}>
-                            <Text style={styles.stName}>
-                              {stItem.studentName || 'Student'}
-                              {stItem.parentName ? ` (${stItem.parentName})` : ''}
-                            </Text>
-                            <View style={styles.stBadgesRow}>
-                              <View style={[styles.statusPill, stMeta.pill]}>
-                                <Text style={[styles.statusPillText, stMeta.text]}>{stMeta.label}</Text>
-                              </View>
-                              {Number(stItem.resendCount || 0) > 0 ? (
-                                <Text style={styles.stMetaTxt}>Resent {stItem.resendCount}x</Text>
-                              ) : null}
-                            </View>
-                          </View>
-
-                          <View style={styles.stActions}>
-                            <TouchableOpacity
-                              style={styles.remarksBtn}
-                              onPress={() => setSelectedNoteForRemarks(stItem)}
-                            >
-                              <Text style={styles.remarksBtnText}>
-                                💬 {Number(stItem.remarkCount || 0)}
-                              </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={isDone ? styles.undoStatusBtn : styles.doneStatusBtn}
-                              onPress={() => handleToggleNoteStatus(stItem)}
-                              disabled={busyKey === `st-${did}`}
-                            >
-                              <Text style={isDone ? styles.undoStatusText : styles.doneStatusText}>
-                                {isDone ? 'Undo' : '✓ Done'}
-                              </Text>
-                            </TouchableOpacity>
-                            {!isDone ? (
-                              <TouchableOpacity
-                                style={styles.resendBtn}
-                                onPress={() => handleResendSingle(stItem)}
-                                disabled={busyKey === `rs-${did}`}
-                              >
-                                <Text style={styles.resendBtnText}>🔁</Text>
-                              </TouchableOpacity>
-                            ) : null}
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
-                );
-              })
-            )}
-          </ScrollView>
-        )}
-      </View>
+      <View style={styles.content}>{renderContent()}</View>
 
       <NoteRemarksModal
         visible={selectedNoteForRemarks !== null}
         note={selectedNoteForRemarks}
-        onClose={() => setSelectedNoteForRemarks(null)}
+        onClose={handleCloseRemarksModal}
         canAdd
         authorRole="teacher"
         authorId={tid}

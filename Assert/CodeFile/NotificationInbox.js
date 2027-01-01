@@ -22,37 +22,72 @@ const TEXT = '#172033';
 const MUTED = '#687386';
 const BORDER = '#E2E8F0';
 
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0, false, and '' valid)
+const firstDefined = (values, fallback) => {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+};
+
+const getNotificationRows = (body) => {
+    if (Array.isArray(body)) {
+        return body;
+    }
+    if (Array.isArray(body?.data)) {
+        return body.data;
+    }
+    if (Array.isArray(body?.notifications)) {
+        return body.notifications;
+    }
+    return [];
+};
+
+const isNotificationRead = (item) => {
+    const readValue = firstDefined([item?.isRead, item?.IsRead], false);
+    if (readValue === true || readValue === 1) {
+        return true;
+    }
+    const text = String(readValue).trim().toLowerCase();
+    return text === 'true' || text === '1';
+};
+
 export default function NotificationInbox({ navigation, route }) {
 
     const params = route?.params || {};
 
-    // GET ROLE
+    // Account role and recipient ID
     const role = String(
         params.role || (params.parent ? 'parent' : 'teacher')
     ).toLowerCase();
 
-    // GET RECIPIENT ID
-    const rawId =
-        params.recipientId ??
-        params.parentId ??
-        params.teacherId ??
-        params.parent?.pid ??
-        params.parent?.Pid ??
-        params.parent?.id ??
-        params.teacher?.tid ??
-        params.teacher?.Tid ??
-        params.teacher?.id;
+    const rawId = firstDefined([
+        params.recipientId,
+        params.parentId,
+        params.teacherId,
+        params.parent?.pid,
+        params.parent?.Pid,
+        params.parent?.id,
+        params.teacher?.tid,
+        params.teacher?.Tid,
+        params.teacher?.id,
+    ], undefined);
 
     const recipientId = rawId == null
         ? ''
         : String(rawId).trim();
 
+    // State variables
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState('');
 
-    // LOAD NOTIFICATIONS
+    // Load notifications from backend
+    // Kept in useCallback because it is used in useFocusEffect below.
     const loadNotifications = useCallback(async (isRefresh = false) => {
 
         if (!recipientId) {
@@ -76,52 +111,53 @@ export default function NotificationInbox({ navigation, route }) {
             const response = await getRecipientNotifications(role, recipientId);
 
             const body = response?.data;
-            const rows = Array.isArray(body)
-                ? body
-                : Array.isArray(body?.data)
-                    ? body.data
-                    : Array.isArray(body?.notifications)
-                        ? body.notifications
-                        : [];
+            const rows = getNotificationRows(body);
 
             setItems(rows);
 
             // Opening the inbox marks unread notifications as read.
             // Wrapped separately so a mark-read failure never hides loaded notifications.
             try {
-                const unreadRows = rows.filter((item) => {
-                    const readValue = item?.isRead ?? item?.IsRead ?? false;
-                    return !(
-                        readValue === true ||
-                        readValue === 1 ||
-                        String(readValue).trim().toLowerCase() === 'true' ||
-                        String(readValue).trim() === '1'
-                    );
-                });
+                const idsToMark = [];
+                for (let i = 0; i < rows.length; i++) {
+                    const row = rows[i];
+                    if (!isNotificationRead(row)) {
+                        const notificationId = firstDefined(
+                            [row?.notificationId, row?.NotificationId],
+                            undefined
+                        );
+                        if (notificationId !== undefined && notificationId !== null) {
+                            idsToMark.push(notificationId);
+                        }
+                    }
+                }
 
-                if (unreadRows.length > 0 && typeof markNotificationRead === 'function') {
-                    const idsToMark = unreadRows
-                        .map((item) => item?.notificationId ?? item?.NotificationId)
-                        .filter((id) => id !== undefined && id !== null);
-
+                if (idsToMark.length > 0 && typeof markNotificationRead === 'function') {
                     const markResults = await Promise.allSettled(
                         idsToMark.map((id) => markNotificationRead(id))
                     );
 
-                    const markedIds = new Set();
-                    idsToMark.forEach((id, idx) => {
-                        if (markResults[idx]?.status === 'fulfilled') {
-                            markedIds.add(String(id));
+                    const markedIds = [];
+                    for (let i = 0; i < idsToMark.length; i++) {
+                        if (markResults[i]?.status === 'fulfilled') {
+                            const key = String(idsToMark[i]);
+                            if (!markedIds.includes(key)) {
+                                markedIds.push(key);
+                            }
                         }
-                    });
+                    }
 
-                    if (markedIds.size > 0) {
+                    if (markedIds.length > 0) {
                         setItems((current) =>
                             current.map((item) => {
-                                const id = item?.notificationId ?? item?.NotificationId;
-                                return markedIds.has(String(id))
-                                    ? { ...item, isRead: true, IsRead: true }
-                                    : item;
+                                const id = firstDefined(
+                                    [item?.notificationId, item?.NotificationId],
+                                    undefined
+                                );
+                                if (markedIds.includes(String(id))) {
+                                    return { ...item, isRead: true, IsRead: true };
+                                }
+                                return item;
                             })
                         );
                     }
@@ -153,50 +189,74 @@ export default function NotificationInbox({ navigation, route }) {
 
     }, [recipientId, role]);
 
-    // REFRESH WHEN SCREEN OPENS
+    // Refresh when screen opens
+    // Kept in useCallback because useFocusEffect requires a memoized callback.
     useFocusEffect(
         useCallback(() => {
             loadNotifications();
         }, [loadNotifications])
     );
 
-    // RENDER NOTIFICATION CARD
+    // Button handlers
+    const handleGoBack = () => {
+        navigation.goBack();
+    };
+
+    const handleRetry = () => {
+        loadNotifications();
+    };
+
+    const handleRefresh = () => {
+        loadNotifications(true);
+    };
+
+    const getItemKey = (item, index) => {
+        return String(
+            firstDefined(
+                [item.notificationId, item.NotificationId],
+                `${recipientId}-${index}`
+            )
+        );
+    };
+
+    // Render notification card
     const renderItem = ({ item }) => {
 
-        const type =
-            item.notificationType ??
-            item.NotificationType ??
-            'Notification';
+        const type = firstDefined(
+            [item.notificationType, item.NotificationType],
+            'Notification'
+        );
 
-        const title =
-            item.title ??
-            item.Title ??
-            'School notification';
+        const title = firstDefined(
+            [item.title, item.Title],
+            'School notification'
+        );
 
-        const message =
-            item.message ??
-            item.Message ??
-            '';
+        const message = firstDefined(
+            [item.message, item.Message],
+            ''
+        );
 
-        const id =
-            item.notificationId ??
-            item.NotificationId;
+        const id = firstDefined(
+            [item.notificationId, item.NotificationId],
+            undefined
+        );
 
-        const isRead =
-            item.isRead ??
-            item.IsRead ??
-            false;
+        const isRead = firstDefined(
+            [item.isRead, item.IsRead],
+            false
+        );
 
-        const itemRecipientId =
-            item.recipientId ??
-            item.RecipientId ??
-            recipientId;
+        const itemRecipientId = firstDefined(
+            [item.recipientId, item.RecipientId],
+            recipientId
+        );
 
         const isFinance = String(type).toLowerCase() === 'finance';
-        const isRecall = Boolean(item.isRecall ?? item.IsRecall) || String(title).startsWith('[RECALL');
-        const studentName = item.studentName ?? item.StudentName ?? null;
-        const studentPicture = item.studentPicture ?? item.StudentPicture ?? null;
-        const classLabel = item.classLabel ?? item.ClassLabel ?? null;
+        const isRecall = Boolean(firstDefined([item.isRecall, item.IsRecall], false)) || String(title).startsWith('[RECALL');
+        const studentName = firstDefined([item.studentName, item.StudentName], null);
+        const studentPicture = firstDefined([item.studentPicture, item.StudentPicture], null);
+        const classLabel = firstDefined([item.classLabel, item.ClassLabel], null);
 
         return (
             <View style={[styles.card, isRecall && styles.recallCard]}>
@@ -285,6 +345,94 @@ export default function NotificationInbox({ navigation, route }) {
         );
     };
 
+    // Render screen body based on loading/error state
+    const renderContent = () => {
+        if (loading) {
+            return (
+                <View style={styles.center}>
+
+                    <ActivityIndicator
+                        size="large"
+                        color={BLUE}
+                    />
+
+                    <Text style={styles.helper}>
+                        Loading notifications…
+                    </Text>
+
+                </View>
+            );
+        }
+
+        if (error) {
+            return (
+                <View style={styles.center}>
+
+                    <Text style={styles.emptyIcon}>
+                        ⚠️
+                    </Text>
+
+                    <Text style={styles.emptyTitle}>
+                        Couldn’t load notifications
+                    </Text>
+
+                    <Text style={styles.helper}>
+                        {error}
+                    </Text>
+
+                    <TouchableOpacity
+                        style={styles.retryButton}
+                        onPress={handleRetry}
+                    >
+                        <Text style={styles.retryText}>
+                            Try again
+                        </Text>
+                    </TouchableOpacity>
+
+                </View>
+            );
+        }
+
+        return (
+            <FlatList
+                data={items}
+                keyExtractor={getItemKey}
+                renderItem={renderItem}
+                contentContainerStyle={
+                    items.length
+                        ? styles.list
+                        : styles.emptyList
+                }
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={handleRefresh}
+                        tintColor={BLUE}
+                    />
+                }
+                ListEmptyComponent={
+
+                    <View style={styles.center}>
+
+                        <Text style={styles.emptyIcon}>
+                            📭
+                        </Text>
+
+                        <Text style={styles.emptyTitle}>
+                            No notifications yet
+                        </Text>
+
+                        <Text style={styles.helper}>
+                            Principal notifications for this account
+                            will appear here.
+                        </Text>
+
+                    </View>
+                }
+            />
+        );
+    };
+
     return (
         <SafeAreaView style={styles.safe}>
 
@@ -297,7 +445,7 @@ export default function NotificationInbox({ navigation, route }) {
             <View style={styles.header}>
 
                 <TouchableOpacity
-                    onPress={() => navigation.goBack()}
+                    onPress={handleGoBack}
                     style={styles.backButton}
                     accessibilityLabel="Go back"
                 >
@@ -322,97 +470,8 @@ export default function NotificationInbox({ navigation, route }) {
 
             </View>
 
-            {/* LOADING */}
-            {loading ? (
-
-                <View style={styles.center}>
-
-                    <ActivityIndicator
-                        size="large"
-                        color={BLUE}
-                    />
-
-                    <Text style={styles.helper}>
-                        Loading notifications…
-                    </Text>
-
-                </View>
-
-            ) : error ? (
-
-                /* ERROR */
-                <View style={styles.center}>
-
-                    <Text style={styles.emptyIcon}>
-                        ⚠️
-                    </Text>
-
-                    <Text style={styles.emptyTitle}>
-                        Couldn’t load notifications
-                    </Text>
-
-                    <Text style={styles.helper}>
-                        {error}
-                    </Text>
-
-                    <TouchableOpacity
-                        style={styles.retryButton}
-                        onPress={() => loadNotifications()}
-                    >
-                        <Text style={styles.retryText}>
-                            Try again
-                        </Text>
-                    </TouchableOpacity>
-
-                </View>
-
-            ) : (
-
-                /* NOTIFICATION LIST */
-                <FlatList
-                    data={items}
-                    keyExtractor={(item, index) =>
-                        String(
-                            item.notificationId ??
-                            item.NotificationId ??
-                            `${recipientId}-${index}`
-                        )
-                    }
-                    renderItem={renderItem}
-                    contentContainerStyle={
-                        items.length
-                            ? styles.list
-                            : styles.emptyList
-                    }
-                    refreshControl={
-                        <RefreshControl
-                            refreshing={refreshing}
-                            onRefresh={() => loadNotifications(true)}
-                            tintColor={BLUE}
-                        />
-                    }
-                    ListEmptyComponent={
-
-                        <View style={styles.center}>
-
-                            <Text style={styles.emptyIcon}>
-                                📭
-                            </Text>
-
-                            <Text style={styles.emptyTitle}>
-                                No notifications yet
-                            </Text>
-
-                            <Text style={styles.helper}>
-                                Principal notifications for this account
-                                will appear here.
-                            </Text>
-
-                        </View>
-                    }
-                />
-
-            )}
+            {/* CONTENT */}
+            {renderContent()}
 
         </SafeAreaView>
     );

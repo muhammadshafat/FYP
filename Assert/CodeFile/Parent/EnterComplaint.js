@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -54,16 +54,72 @@ const TEACHER_CATEGORIES = {
     ],
 };
 
+// Helper: returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
+// Helper: builds a unique list of all teachers for this class
+function buildAllClassTeachers(classTeacher, subjectTeachers) {
+    const teachers = [];
+    const addedIds = [];
+
+    if (classTeacher?.tid || classTeacher?.Tid) {
+        const tid = Number(firstDefined([classTeacher.tid, classTeacher.Tid], 0));
+        const tname = String(firstDefined([classTeacher.tname, classTeacher.Tname], 'Class Teacher'));
+        teachers.push({ tid, tname, role: 'Class Teacher' });
+        addedIds.push(tid);
+    }
+
+    for (let i = 0; i < subjectTeachers.length; i++) {
+        const row = subjectTeachers[i];
+        const tid = Number(firstDefined([row.tid, row.Tid], 0));
+        const tname = String(firstDefined([row.tname, row.Tname], ''));
+        if (!tid) continue;
+        if (!addedIds.includes(tid)) {
+            teachers.push({ tid, tname, role: 'Subject Teacher' });
+            addedIds.push(tid);
+        }
+    }
+
+    return teachers;
+}
+
+// Helper: normalizes subject teacher rows into simple dropdown options
+function buildSubjectOptions(subjectTeachers) {
+    const options = [];
+    for (let i = 0; i < subjectTeachers.length; i++) {
+        const row = subjectTeachers[i];
+        options.push({
+            sid: Number(firstDefined([row.sid, row.Sid], 0)),
+            sname: String(firstDefined([row.sname, row.Sname], '')),
+            tid: Number(firstDefined([row.tid, row.Tid], 0)),
+            tname: String(firstDefined([row.tname, row.Tname], '')),
+        });
+    }
+    return options;
+}
+
 export default function EnterComplaintScreen({ navigation, route }) {
+    // Route parameters
     const child = route?.params?.child || {};
     const parent = route?.params?.parent || {};
 
-    const sid = Number(child?.sid ?? child?.Sid ?? 0) || null;
-    const pid = String(parent?.pid ?? child?.pid ?? '').trim();
-    const cid = Number(child?.cid ?? child?.Cid ?? 0) || null;
-    const schoolId = Number(child?.school_id ?? child?.schoolId ?? 0) || null;
-    const classLabel = [child?.cname, child?.section].filter(Boolean).join(' - ') || (cid ? `Class ${cid}` : '');
+    const sid = Number(firstDefined([child?.sid, child?.Sid], 0)) || null;
+    const pid = String(firstDefined([parent?.pid, child?.pid], '')).trim();
+    const cid = Number(firstDefined([child?.cid, child?.Cid], 0)) || null;
+    const schoolId = Number(firstDefined([child?.school_id, child?.schoolId], 0)) || null;
+    let classLabel = [child?.cname, child?.section].filter(Boolean).join(' - ');
+    if (!classLabel && cid) {
+        classLabel = `Class ${cid}`;
+    }
 
+    // State variables
     const [complaintTo, setComplaintTo] = useState('Principal'); // 'Principal' | 'Teacher'
     const [issueType, setIssueType] = useState('class'); // 'class' | 'subject' | 'behavior'
 
@@ -79,6 +135,7 @@ export default function EnterComplaintScreen({ navigation, route }) {
     const [description, setDescription] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
+    // Load data from backend
     useEffect(() => {
         let mounted = true;
         const loadContext = async () => {
@@ -88,8 +145,8 @@ export default function EnterComplaintScreen({ navigation, route }) {
                 const res = await getComplaintClassContext(cid);
                 if (!mounted) return;
                 const data = res?.data || {};
-                setClassTeacher(data.classTeacher ?? data.ClassTeacher ?? null);
-                const st = data.subjectTeachers ?? data.SubjectTeachers ?? [];
+                setClassTeacher(firstDefined([data.classTeacher, data.ClassTeacher], null));
+                const st = firstDefined([data.subjectTeachers, data.SubjectTeachers], []);
                 setSubjectTeachers(Array.isArray(st) ? st : []);
             } catch (err) {
                 console.log('Complaint context error:', err?.response?.data || err?.message);
@@ -103,38 +160,19 @@ export default function EnterComplaintScreen({ navigation, route }) {
         };
     }, [cid]);
 
-    // Unique list of all teachers associated with this class (Class Teacher + Subject Teachers)
-    const allClassTeachers = useMemo(() => {
-        const map = new Map();
-        if (classTeacher?.tid || classTeacher?.Tid) {
-            const tid = Number(classTeacher.tid ?? classTeacher.Tid);
-            const tname = String(classTeacher.tname ?? classTeacher.Tname ?? 'Class Teacher');
-            map.set(tid, { tid, tname, role: 'Class Teacher' });
-        }
-        subjectTeachers.forEach((row) => {
-            const tid = Number(row.tid ?? row.Tid ?? 0);
-            const tname = String(row.tname ?? row.Tname ?? '');
-            if (!tid) return;
-            if (!map.has(tid)) {
-                map.set(tid, { tid, tname, role: 'Subject Teacher' });
-            }
-        });
-        return Array.from(map.values());
-    }, [classTeacher, subjectTeachers]);
+    // Derived lists for pickers
+    const allClassTeachers = buildAllClassTeachers(classTeacher, subjectTeachers);
+    const subjectOptions = buildSubjectOptions(subjectTeachers);
 
-    const subjectOptions = useMemo(() => {
-        return subjectTeachers.map((row) => ({
-            sid: Number(row.sid ?? row.Sid ?? 0),
-            sname: String(row.sname ?? row.Sname ?? ''),
-            tid: Number(row.tid ?? row.Tid ?? 0),
-            tname: String(row.tname ?? row.Tname ?? ''),
-        }));
-    }, [subjectTeachers]);
+    let activeCategories = TEACHER_CATEGORIES[issueType] || TEACHER_CATEGORIES.class;
+    if (complaintTo === 'Principal') {
+        activeCategories = PRINCIPAL_CATEGORIES;
+    }
 
-    const activeCategories = useMemo(() => {
-        if (complaintTo === 'Principal') return PRINCIPAL_CATEGORIES;
-        return TEACHER_CATEGORIES[issueType] || TEACHER_CATEGORIES.class;
-    }, [complaintTo, issueType]);
+    // Button handlers
+    const handleGoBack = () => {
+        navigation.goBack();
+    };
 
     const switchRecipient = (nextTo) => {
         setComplaintTo(nextTo);
@@ -151,6 +189,19 @@ export default function EnterComplaintScreen({ navigation, route }) {
         setSelectedSubjectId(null);
     };
 
+    const handleSelectSubject = (opt) => {
+        setSelectedSubjectId(opt.sid);
+        setSelectedTeacherTid(opt.tid);
+    };
+
+    const handleSelectCategory = (cat) => {
+        setCategory(cat);
+        if (cat !== 'Teacher Complaint') {
+            setSelectedAboutTid(null);
+        }
+    };
+
+    // Submit complaint to backend
     const handleSubmit = async () => {
         if (!category) {
             Alert.alert('Select Category', 'Please choose a complaint category.');
@@ -169,7 +220,7 @@ export default function EnterComplaintScreen({ navigation, route }) {
         let resolvedTid = null;
         if (complaintTo === 'Teacher') {
             if (issueType === 'class') {
-                const ctId = Number(classTeacher?.tid ?? classTeacher?.Tid ?? 0);
+                const ctId = Number(firstDefined([classTeacher?.tid, classTeacher?.Tid], 0));
                 if (!ctId) {
                     Alert.alert(
                         'No Class Teacher',
@@ -222,29 +273,32 @@ export default function EnterComplaintScreen({ navigation, route }) {
                 [
                     {
                         text: 'OK',
-                        onPress: () => navigation.goBack(),
+                        onPress: handleGoBack,
                     },
                 ]
             );
         } catch (err) {
-            const msg =
-                err?.response?.data?.message ||
-                (typeof err?.response?.data === 'string' ? err.response.data : null) ||
-                'Failed to submit complaint. Please try again.';
+            let msg = 'Failed to submit complaint. Please try again.';
+            if (err?.response?.data?.message) {
+                msg = err.response.data.message;
+            } else if (typeof err?.response?.data === 'string' && err.response.data) {
+                msg = err.response.data;
+            }
             Alert.alert('Error', msg);
         } finally {
             setSubmitting(false);
         }
     };
 
-    const classTeacherName = classTeacher?.tname ?? classTeacher?.Tname ?? '';
+    const classTeacherName = firstDefined([classTeacher?.tname, classTeacher?.Tname], '');
+    const childPicture = firstDefined([child?.picture, child?.Picture], undefined);
 
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
             <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backText}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>New Complaint</Text>
@@ -255,7 +309,7 @@ export default function EnterComplaintScreen({ navigation, route }) {
                 {/* Child Banner */}
                 <View style={styles.childBanner}>
                     <StudentAvatar
-                        picture={child?.picture ?? child?.Picture}
+                        picture={childPicture}
                         name={child?.sname || 'S'}
                         size={44}
                     />
@@ -352,10 +406,7 @@ export default function EnterComplaintScreen({ navigation, route }) {
                                                 <TouchableOpacity
                                                     key={`${opt.sid}-${opt.tid}`}
                                                     style={[styles.optionRow, active && styles.optionRowActive]}
-                                                    onPress={() => {
-                                                        setSelectedSubjectId(opt.sid);
-                                                        setSelectedTeacherTid(opt.tid);
-                                                    }}
+                                                    onPress={() => handleSelectSubject(opt)}
                                                 >
                                                     <View>
                                                         <Text style={[styles.optionTitle, active && styles.optionTitleActive]}>
@@ -420,12 +471,7 @@ export default function EnterComplaintScreen({ navigation, route }) {
                             <TouchableOpacity
                                 key={cat}
                                 style={[styles.chip, active && styles.chipActive]}
-                                onPress={() => {
-                                    setCategory(cat);
-                                    if (cat !== 'Teacher Complaint') {
-                                        setSelectedAboutTid(null);
-                                    }
-                                }}
+                                onPress={() => handleSelectCategory(cat)}
                                 activeOpacity={0.85}
                             >
                                 <Text style={[styles.chipText, active && styles.chipTextActive]}>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -24,6 +24,7 @@ import {
 } from '../../services/api';
 import StudentAvatar from '../StudentAvatar';
 
+// Constants
 const BLUE = '#2979FF';
 const BLUE_LIGHT = '#E8F0FE';
 const GREEN = '#16A34A';
@@ -67,21 +68,41 @@ const TARGET_TABS = [
     { key: 'students', label: 'Students', hint: 'Student notifications are shown to their parents' },
 ];
 
-const getPrincipalId = (params) => {
-    const principal = params?.principal ?? params?.principalData ?? params?.user ?? params ?? {};
-    return Number(principal.pid ?? principal.Pid ?? principal.principalId ?? principal.id ?? 1) || 1;
-};
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        const value = values[i];
+        if (value !== null && value !== undefined) {
+            return value;
+        }
+    }
+    return fallback;
+}
 
-const toList = (res) => {
-    const data = res?.data ?? res;
+function getPrincipalId(params) {
+    const principal = firstDefined(
+        [params?.principal, params?.principalData, params?.user, params],
+        {}
+    );
+    const idValue = firstDefined(
+        [principal.pid, principal.Pid, principal.principalId, principal.id],
+        1
+    );
+    return Number(idValue) || 1;
+}
+
+function toList(res) {
+    const data = firstDefined([res?.data, res]);
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.data)) return data.data;
     return [];
-};
+}
 
 export default function PrincipalNotificationsScreen({ navigation, route }) {
-    const principalId = useMemo(() => getPrincipalId(route?.params), [route?.params]);
+    const principalId = getPrincipalId(route?.params);
 
+    // State variables
     // Main screen mode: 'send' | 'records'
     const [screenTab, setScreenTab] = useState('send');
 
@@ -113,6 +134,8 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
     const [expandedBatchId, setExpandedBatchId] = useState(null);
     const [busyActionId, setBusyActionId] = useState(null);
 
+    // Load data from backend
+    // Kept in useCallback because it is used in useEffect's dependency array
     const loadTargetLists = useCallback(async () => {
         try {
             setLoadingTargets(true);
@@ -123,55 +146,74 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
                 getAllStudents().catch(() => ({ data: [] })),
             ]);
 
-            const clsList = toList(clsRes)
-                .map((c) => {
-                    const id = Number(c?.csid ?? c?.cid ?? c?.Cid ?? 0);
-                    const cname = String(c?.cname ?? c?.Cname ?? 'Class').trim();
-                    const section = String(c?.section ?? c?.Section ?? '').trim();
-                    return { id, label: section ? `${cname} - ${section}` : cname };
-                })
-                .filter((c) => c.id > 0);
+            const rawClasses = toList(clsRes);
+            const clsList = [];
+            for (let i = 0; i < rawClasses.length; i += 1) {
+                const c = rawClasses[i];
+                const id = Number(firstDefined([c?.csid, c?.cid, c?.Cid], 0));
+                const cname = String(firstDefined([c?.cname, c?.Cname], 'Class')).trim();
+                const section = String(firstDefined([c?.section, c?.Section], '')).trim();
+                if (id > 0) {
+                    clsList.push({ id, label: section ? `${cname} - ${section}` : cname });
+                }
+            }
 
-            const parList = toList(parRes)
-                .map((p) => ({
-                    id: String(p?.pid ?? p?.Pid ?? '').trim(),
-                    name: String(p?.pname ?? p?.Pname ?? 'Parent').trim(),
-                    phone: String(p?.phoneno ?? p?.Phoneno ?? '').trim(),
-                }))
-                .filter((p) => p.id !== '');
+            const rawParents = toList(parRes);
+            const parList = [];
+            for (let i = 0; i < rawParents.length; i += 1) {
+                const p = rawParents[i];
+                const id = String(firstDefined([p?.pid, p?.Pid], '')).trim();
+                if (id !== '') {
+                    parList.push({
+                        id,
+                        name: String(firstDefined([p?.pname, p?.Pname], 'Parent')).trim(),
+                        phone: String(firstDefined([p?.phoneno, p?.Phoneno], '')).trim(),
+                    });
+                }
+            }
 
-            const tchList = toList(tchRes)
-                .map((t) => ({
-                    id: Number(t?.tid ?? t?.Tid ?? 0),
-                    name: String(t?.tname ?? t?.Tname ?? 'Teacher').trim(),
-                    email: String(t?.email ?? t?.Email ?? '').trim(),
-                }))
-                .filter((t) => t.id > 0);
+            const rawTeachers = toList(tchRes);
+            const tchList = [];
+            for (let i = 0; i < rawTeachers.length; i += 1) {
+                const t = rawTeachers[i];
+                const id = Number(firstDefined([t?.tid, t?.Tid], 0));
+                if (id > 0) {
+                    tchList.push({
+                        id,
+                        name: String(firstDefined([t?.tname, t?.Tname], 'Teacher')).trim(),
+                        email: String(firstDefined([t?.email, t?.Email], '')).trim(),
+                    });
+                }
+            }
 
             const clsMap = {};
-            clsList.forEach((c) => {
-                clsMap[c.id] = c.label;
-            });
+            for (let i = 0; i < clsList.length; i += 1) {
+                clsMap[clsList[i].id] = clsList[i].label;
+            }
             const parMap = {};
-            parList.forEach((p) => {
-                parMap[p.id] = p.name;
-            });
+            for (let i = 0; i < parList.length; i += 1) {
+                parMap[parList[i].id] = parList[i].name;
+            }
 
-            const stuList = toList(stuRes)
-                .map((s) => {
-                    const sid = Number(s?.sid ?? s?.Sid ?? 0);
-                    const cid = Number(s?.cid ?? s?.Cid ?? 0);
-                    const pid = String(s?.pid ?? s?.Pid ?? '').trim();
-                    return {
+            const rawStudents = toList(stuRes);
+            const stuList = [];
+            for (let i = 0; i < rawStudents.length; i += 1) {
+                const s = rawStudents[i];
+                const sid = Number(firstDefined([s?.sid, s?.Sid], 0));
+                if (sid > 0) {
+                    const cid = Number(firstDefined([s?.cid, s?.Cid], 0));
+                    const pid = String(firstDefined([s?.pid, s?.Pid], '')).trim();
+                    const fallbackClassLabel = cid ? `Class #${cid}` : '';
+                    stuList.push({
                         id: sid,
-                        name: String(s?.sname ?? s?.Sname ?? 'Student').trim(),
+                        name: String(firstDefined([s?.sname, s?.Sname], 'Student')).trim(),
                         pid,
                         parentName: parMap[pid] || pid || 'No Parent Linked',
-                        classLabel: clsMap[cid] || (cid ? `Class #${cid}` : ''),
-                        picture: s?.picture ?? s?.Picture ?? null,
-                    };
-                })
-                .filter((s) => s.id > 0);
+                        classLabel: clsMap[cid] || fallbackClassLabel,
+                        picture: firstDefined([s?.picture, s?.Picture], null),
+                    });
+                }
+            }
 
             setClasses(clsList);
             setParents(parList);
@@ -184,6 +226,7 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
         }
     }, []);
 
+    // Kept in useCallback because it is used in useEffect's dependency array
     const loadBatches = useCallback(async (isRefresh = false) => {
         try {
             if (isRefresh) setRefreshingBatches(true);
@@ -207,44 +250,46 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
         loadBatches();
     }, [loadTargetLists, loadBatches]);
 
-    const selectType = (nextType) => {
-        setType(nextType);
-        setTitle(nextType.title);
-        setMessage(nextType.message);
-    };
-
-    const toggleId = (setter, id) => {
-        setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-    };
-
-    const activePool = useMemo(() => {
+    // Derived values
+    function getActivePool() {
         const q = targetSearch.trim().toLowerCase();
+        const result = [];
+
         if (activeTargetTab === 'classes') {
-            return classes.filter((c) => !q || c.label.toLowerCase().includes(q));
+            for (let i = 0; i < classes.length; i += 1) {
+                const c = classes[i];
+                if (!q || c.label.toLowerCase().includes(q)) result.push(c);
+            }
+            return result;
         }
+
         if (activeTargetTab === 'parents') {
-            return parents.filter((p) => !q || `${p.name} ${p.id} ${p.phone}`.toLowerCase().includes(q));
+            for (let i = 0; i < parents.length; i += 1) {
+                const p = parents[i];
+                const text = `${p.name} ${p.id} ${p.phone}`.toLowerCase();
+                if (!q || text.includes(q)) result.push(p);
+            }
+            return result;
         }
+
         if (activeTargetTab === 'teachers') {
-            return teachers.filter((t) => !q || `${t.name} ${t.email}`.toLowerCase().includes(q));
+            for (let i = 0; i < teachers.length; i += 1) {
+                const t = teachers[i];
+                const text = `${t.name} ${t.email}`.toLowerCase();
+                if (!q || text.includes(q)) result.push(t);
+            }
+            return result;
         }
-        return students.filter((s) => !q || `${s.name} ${s.parentName} ${s.classLabel}`.toLowerCase().includes(q));
-    }, [activeTargetTab, targetSearch, classes, parents, teachers, students]);
 
-    const selectAllInActiveTab = () => {
-        const ids = activePool.map((x) => x.id);
-        if (activeTargetTab === 'classes') setSelectedClassIds(ids);
-        else if (activeTargetTab === 'parents') setSelectedParentIds(ids);
-        else if (activeTargetTab === 'teachers') setSelectedTeacherIds(ids);
-        else setSelectedStudentIds(ids);
-    };
+        for (let i = 0; i < students.length; i += 1) {
+            const s = students[i];
+            const text = `${s.name} ${s.parentName} ${s.classLabel}`.toLowerCase();
+            if (!q || text.includes(q)) result.push(s);
+        }
+        return result;
+    }
 
-    const clearActiveTab = () => {
-        if (activeTargetTab === 'classes') setSelectedClassIds([]);
-        else if (activeTargetTab === 'parents') setSelectedParentIds([]);
-        else if (activeTargetTab === 'teachers') setSelectedTeacherIds([]);
-        else setSelectedStudentIds([]);
-    };
+    const activePool = getActivePool();
 
     const totalSelectedCount =
         selectedClassIds.length +
@@ -252,7 +297,70 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
         selectedTeacherIds.length +
         selectedStudentIds.length;
 
-    const handleSend = async () => {
+    let activeTargetMeta = null;
+    for (let i = 0; i < TARGET_TABS.length; i += 1) {
+        if (TARGET_TABS[i].key === activeTargetTab) {
+            activeTargetMeta = TARGET_TABS[i];
+            break;
+        }
+    }
+
+    function getSelectionSummaryText() {
+        const parts = [];
+        if (selectedClassIds.length) parts.push(`${selectedClassIds.length} Class(es)`);
+        if (selectedParentIds.length) parts.push(`${selectedParentIds.length} Parent(s)`);
+        if (selectedTeacherIds.length) parts.push(`${selectedTeacherIds.length} Teacher(s)`);
+        if (selectedStudentIds.length) {
+            parts.push(`${selectedStudentIds.length} Student(s) → Parent(s)`);
+        }
+        return parts.join(' • ');
+    }
+
+    // Button and form handlers
+    function selectType(nextType) {
+        setType(nextType);
+        setTitle(nextType.title);
+        setMessage(nextType.message);
+    }
+
+    function toggleId(setter, id) {
+        setter((prev) => {
+            if (prev.includes(id)) {
+                return prev.filter((x) => x !== id);
+            }
+            return [...prev, id];
+        });
+    }
+
+    function selectAllInActiveTab() {
+        const ids = [];
+        for (let i = 0; i < activePool.length; i += 1) {
+            ids.push(activePool[i].id);
+        }
+        if (activeTargetTab === 'classes') setSelectedClassIds(ids);
+        else if (activeTargetTab === 'parents') setSelectedParentIds(ids);
+        else if (activeTargetTab === 'teachers') setSelectedTeacherIds(ids);
+        else setSelectedStudentIds(ids);
+    }
+
+    function clearActiveTab() {
+        if (activeTargetTab === 'classes') setSelectedClassIds([]);
+        else if (activeTargetTab === 'parents') setSelectedParentIds([]);
+        else if (activeTargetTab === 'teachers') setSelectedTeacherIds([]);
+        else setSelectedStudentIds([]);
+    }
+
+    function handleOpenRecordsTab() {
+        setScreenTab('records');
+        loadBatches(true);
+    }
+
+    function handleSelectTargetTab(tabKey) {
+        setActiveTargetTab(tabKey);
+        setTargetSearch('');
+    }
+
+    async function handleSend() {
         const cleanTitle = title.trim();
         const cleanMessage = message.trim();
         if (!cleanTitle || !cleanMessage) {
@@ -301,9 +409,9 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
         } finally {
             setSending(false);
         }
-    };
+    }
 
-    const handleToggleRecipientCame = async (record) => {
+    async function handleToggleRecipientCame(record) {
         const nextStatus =
             String(record.status || 'Pending').toLowerCase() === 'came' ? 'Pending' : 'Came';
         setBusyActionId(`rec-${record.recordId}`);
@@ -315,11 +423,31 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
         } finally {
             setBusyActionId(null);
         }
-    };
+    }
 
-    const handleRecallBatch = (batch, specificRecord = null) => {
+    async function sendRecall(batch, specificRecord) {
+        const actionId = specificRecord
+            ? `rc-${specificRecord.recordId}`
+            : `batch-${batch.batchId}`;
+        setBusyActionId(actionId);
+        try {
+            const payload = specificRecord ? { recordId: specificRecord.recordId } : {};
+            const res = await recallNotificationBatch(batch.batchId, payload);
+            Alert.alert('Recall Sent', res?.data?.message || 'Recall notification sent.');
+            await loadBatches(true);
+        } catch (err) {
+            Alert.alert('Recall Info', err?.response?.data?.message || 'Could not recall notification.');
+        } finally {
+            setBusyActionId(null);
+        }
+    }
+
+    function handleRecallBatch(batch, specificRecord = null) {
+        const studentPart = specificRecord && specificRecord.studentName
+            ? ` (Student: ${specificRecord.studentName})`
+            : '';
         const targetText = specificRecord
-            ? `${specificRecord.recipientName}${specificRecord.studentName ? ` (Student: ${specificRecord.studentName})` : ''}`
+            ? `${specificRecord.recipientName}${studentPart}`
             : `the remaining ${batch.pendingCount} pending recipient(s) who have not come yet`;
 
         Alert.alert(
@@ -329,48 +457,243 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
                 { text: 'Cancel', style: 'cancel' },
                 {
                     text: 'Send Recall',
-                    onPress: async () => {
-                        setBusyActionId(specificRecord ? `rc-${specificRecord.recordId}` : `batch-${batch.batchId}`);
-                        try {
-                            const res = await recallNotificationBatch(
-                                batch.batchId,
-                                specificRecord ? { recordId: specificRecord.recordId } : {}
-                            );
-                            Alert.alert('Recall Sent', res?.data?.message || 'Recall notification sent.');
-                            await loadBatches(true);
-                        } catch (err) {
-                            Alert.alert('Recall Info', err?.response?.data?.message || 'Could not recall notification.');
-                        } finally {
-                            setBusyActionId(null);
-                        }
-                    },
+                    onPress: () => sendRecall(batch, specificRecord),
                 },
             ]
         );
-    };
+    }
 
-    const isSelectedInActive = (id) => {
+    function isSelectedInActive(id) {
         if (activeTargetTab === 'classes') return selectedClassIds.includes(id);
         if (activeTargetTab === 'parents') return selectedParentIds.includes(id);
         if (activeTargetTab === 'teachers') return selectedTeacherIds.includes(id);
         return selectedStudentIds.includes(id);
-    };
+    }
 
-    const onPressTargetItem = (id) => {
+    function onPressTargetItem(id) {
         if (activeTargetTab === 'classes') toggleId(setSelectedClassIds, id);
         else if (activeTargetTab === 'parents') toggleId(setSelectedParentIds, id);
         else if (activeTargetTab === 'teachers') toggleId(setSelectedTeacherIds, id);
         else toggleId(setSelectedStudentIds, id);
-    };
+    }
 
-    const getTabSelectedCount = (key) => {
+    function getTabSelectedCount(key) {
         if (key === 'classes') return selectedClassIds.length;
         if (key === 'parents') return selectedParentIds.length;
         if (key === 'teachers') return selectedTeacherIds.length;
         return selectedStudentIds.length;
-    };
+    }
 
-    const activeTargetMeta = TARGET_TABS.find((t) => t.key === activeTargetTab);
+    // Render helpers
+    function renderTargetRow(item) {
+        const selected = isSelectedInActive(item.id);
+        return (
+            <TouchableOpacity
+                key={`${activeTargetTab}-${item.id}`}
+                style={[styles.targetRow, selected && styles.targetRowActive]}
+                onPress={() => onPressTargetItem(item.id)}
+                activeOpacity={0.75}
+            >
+                {activeTargetTab === 'students' ? (
+                    <StudentAvatar
+                        picture={item.picture}
+                        name={item.name}
+                        size={36}
+                    />
+                ) : null}
+                <View style={styles.targetRowCopy}>
+                    <Text style={[styles.targetRowTitle, selected && styles.targetRowTitleActive]}>
+                        {activeTargetTab === 'classes' ? item.label : item.name}
+                    </Text>
+                    {activeTargetTab === 'parents' ? (
+                        <Text style={styles.targetRowSub}>
+                            CNIC: {item.id}{item.phone ? ` • ${item.phone}` : ''}
+                        </Text>
+                    ) : null}
+                    {activeTargetTab === 'teachers' && item.email ? (
+                        <Text style={styles.targetRowSub}>{item.email}</Text>
+                    ) : null}
+                    {activeTargetTab === 'students' ? (
+                        <Text style={styles.targetRowSub}>
+                            Parent: {item.parentName}{item.classLabel ? ` • ${item.classLabel}` : ''}
+                        </Text>
+                    ) : null}
+                </View>
+                <View style={[styles.checkBox, selected && styles.checkBoxActive]}>
+                    {selected ? <Text style={styles.checkMark}>✓</Text> : null}
+                </View>
+            </TouchableOpacity>
+        );
+    }
+
+    function renderTargetPickerContent() {
+        if (loadingTargets) {
+            return <ActivityIndicator size="small" color={BLUE} style={styles.pickerLoader} />;
+        }
+        if (activePool.length === 0) {
+            return <Text style={styles.emptySmall}>No {activeTargetTab} found.</Text>;
+        }
+        return (
+            <ScrollView style={styles.targetList} nestedScrollEnabled>
+                {activePool.map(renderTargetRow)}
+            </ScrollView>
+        );
+    }
+
+    function renderRecipientRow(batch, rec) {
+        const isCame = String(rec.status || '').toLowerCase() === 'came';
+        const isBusy =
+            busyActionId === `rec-${rec.recordId}` ||
+            busyActionId === `rc-${rec.recordId}`;
+
+        let statusText = `⏳ Pending${rec.recallCount > 0 ? ` • Recalled ${rec.recallCount}x` : ''}`;
+        if (isCame) {
+            statusText = `✓ Came${rec.attendedAt ? ` at ${rec.attendedAt}` : ''}`;
+        }
+
+        return (
+            <View
+                key={rec.recordId}
+                style={[
+                    styles.recRow,
+                    isCame ? styles.recRowCame : styles.recRowPending,
+                ]}
+            >
+                <StudentAvatar
+                    picture={rec.studentPicture}
+                    name={rec.studentName || rec.recipientName}
+                    size={38}
+                />
+                <View style={styles.recCopy}>
+                    <Text style={styles.recName}>
+                        {rec.recipientName} ({rec.recipientRole})
+                    </Text>
+                    {rec.studentName ? (
+                        <Text style={styles.recSub}>
+                            Student: {rec.studentName}
+                            {rec.classLabel ? ` • ${rec.classLabel}` : ''}
+                        </Text>
+                    ) : null}
+                    <Text style={styles.recMeta}>{statusText}</Text>
+                </View>
+                <View style={styles.recActions}>
+                    <TouchableOpacity
+                        style={isCame ? styles.undoBtn : styles.cameBtn}
+                        onPress={() => handleToggleRecipientCame(rec)}
+                        disabled={isBusy}
+                    >
+                        <Text style={isCame ? styles.undoBtnText : styles.cameBtnText}>
+                            {isCame ? 'Undo' : '✓ Came'}
+                        </Text>
+                    </TouchableOpacity>
+                    {!isCame ? (
+                        <TouchableOpacity
+                            style={styles.singleRecallBtn}
+                            onPress={() => handleRecallBatch(batch, rec)}
+                            disabled={isBusy}
+                        >
+                            <Text style={styles.singleRecallText}>Recall</Text>
+                        </TouchableOpacity>
+                    ) : null}
+                </View>
+            </View>
+        );
+    }
+
+    function renderBatchCard(batch) {
+        const expanded = expandedBatchId === batch.batchId;
+        const recipients = Array.isArray(batch.recipients) ? batch.recipients : [];
+        const recallingBatch = busyActionId === `batch-${batch.batchId}`;
+
+        return (
+            <View key={batch.batchId} style={styles.batchCard}>
+                <TouchableOpacity
+                    onPress={() => setExpandedBatchId(expanded ? null : batch.batchId)}
+                    activeOpacity={0.8}
+                >
+                    <View style={styles.batchTopRow}>
+                        <View style={styles.batchTitleWrap}>
+                            <Text style={styles.batchTitle}>{batch.title}</Text>
+                            <Text style={styles.batchMeta}>
+                                {batch.notificationType} • {batch.targetSummary} • {batch.createdAt}
+                            </Text>
+                        </View>
+                        <Text style={styles.expandIcon}>{expanded ? '▲' : '▼'}</Text>
+                    </View>
+
+                    <Text style={styles.batchMsg} numberOfLines={expanded ? 6 : 2}>
+                        {batch.message}
+                    </Text>
+
+                    {/* Live Attendance / Follow-up Counter Pills */}
+                    <View style={styles.statsRow}>
+                        <View style={styles.statPillBlue}>
+                            <Text style={styles.statTxtBlue}>Total: {batch.totalRecipients}</Text>
+                        </View>
+                        <View style={styles.statPillGreen}>
+                            <Text style={styles.statTxtGreen}>✓ Came: {batch.cameCount}</Text>
+                        </View>
+                        <View style={styles.statPillAmber}>
+                            <Text style={styles.statTxtAmber}>⏳ Pending: {batch.pendingCount}</Text>
+                        </View>
+                        {batch.totalRecalls > 0 ? (
+                            <View style={styles.statPillRed}>
+                                <Text style={styles.statTxtRed}>🔔 Recalls: {batch.totalRecalls}</Text>
+                            </View>
+                        ) : null}
+                    </View>
+                </TouchableOpacity>
+
+                {expanded ? (
+                    <View style={styles.expandedSection}>
+                        {/* Recall Remaining Pending Button */}
+                        {batch.pendingCount > 0 ? (
+                            <TouchableOpacity
+                                style={styles.recallAllBtn}
+                                onPress={() => handleRecallBatch(batch)}
+                                disabled={recallingBatch}
+                                activeOpacity={0.85}
+                            >
+                                {recallingBatch ? (
+                                    <ActivityIndicator size="small" color={WHITE} />
+                                ) : (
+                                    <Text style={styles.recallAllBtnText}>
+                                        🔔 Recall Remaining ({batch.pendingCount} Pending)
+                                    </Text>
+                                )}
+                            </TouchableOpacity>
+                        ) : (
+                            <View style={styles.allDoneBanner}>
+                                <Text style={styles.allDoneText}>
+                                    ✓ All {batch.totalRecipients} recipient(s) have come / responded!
+                                </Text>
+                            </View>
+                        )}
+
+                        {/* Individual Recipient Checklist */}
+                        {recipients.map((rec) => renderRecipientRow(batch, rec))}
+                    </View>
+                ) : null}
+            </View>
+        );
+    }
+
+    function renderRecordsContent() {
+        if (loadingBatches) {
+            return <ActivityIndicator size="large" color={BLUE} style={styles.recordsLoader} />;
+        }
+        if (batches.length === 0) {
+            return (
+                <View style={styles.emptyCard}>
+                    <Text style={styles.emptyTitle}>No Sent Records Yet</Text>
+                    <Text style={styles.emptySub}>
+                        Notifications sent from the Send tab will appear here so you can mark who came and recall remaining pending recipients.
+                    </Text>
+                </View>
+            );
+        }
+        return batches.map(renderBatchCard);
+    }
 
     return (
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -406,10 +729,7 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={[styles.modeBtn, screenTab === 'records' && styles.modeBtnActive]}
-                    onPress={() => {
-                        setScreenTab('records');
-                        loadBatches(true);
-                    }}
+                    onPress={handleOpenRecordsTab}
                 >
                     <Text style={[styles.modeBtnText, screenTab === 'records' && styles.modeBtnTextActive]}>
                         📋 Records & Recall ({batches.length})
@@ -450,10 +770,7 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
                                 <TouchableOpacity
                                     key={t.key}
                                     style={[styles.targetTabBtn, active && styles.targetTabBtnActive]}
-                                    onPress={() => {
-                                        setActiveTargetTab(t.key);
-                                        setTargetSearch('');
-                                    }}
+                                    onPress={() => handleSelectTargetTab(t.key)}
                                 >
                                     <Text style={[styles.targetTabTxt, active && styles.targetTabTxtActive]}>
                                         {t.label}{count > 0 ? ` (${count})` : ''}
@@ -482,66 +799,14 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
                             </TouchableOpacity>
                         </View>
 
-                        {loadingTargets ? (
-                            <ActivityIndicator size="small" color={BLUE} style={styles.pickerLoader} />
-                        ) : activePool.length === 0 ? (
-                            <Text style={styles.emptySmall}>No {activeTargetTab} found.</Text>
-                        ) : (
-                            <ScrollView style={styles.targetList} nestedScrollEnabled>
-                                {activePool.map((item) => {
-                                    const selected = isSelectedInActive(item.id);
-                                    return (
-                                        <TouchableOpacity
-                                            key={`${activeTargetTab}-${item.id}`}
-                                            style={[styles.targetRow, selected && styles.targetRowActive]}
-                                            onPress={() => onPressTargetItem(item.id)}
-                                            activeOpacity={0.75}
-                                        >
-                                            {activeTargetTab === 'students' ? (
-                                                <StudentAvatar
-                                                    picture={item.picture}
-                                                    name={item.name}
-                                                    size={36}
-                                                />
-                                            ) : null}
-                                            <View style={styles.targetRowCopy}>
-                                                <Text style={[styles.targetRowTitle, selected && styles.targetRowTitleActive]}>
-                                                    {activeTargetTab === 'classes' ? item.label : item.name}
-                                                </Text>
-                                                {activeTargetTab === 'parents' ? (
-                                                    <Text style={styles.targetRowSub}>
-                                                        CNIC: {item.id}{item.phone ? ` • ${item.phone}` : ''}
-                                                    </Text>
-                                                ) : null}
-                                                {activeTargetTab === 'teachers' && item.email ? (
-                                                    <Text style={styles.targetRowSub}>{item.email}</Text>
-                                                ) : null}
-                                                {activeTargetTab === 'students' ? (
-                                                    <Text style={styles.targetRowSub}>
-                                                        Parent: {item.parentName}{item.classLabel ? ` • ${item.classLabel}` : ''}
-                                                    </Text>
-                                                ) : null}
-                                            </View>
-                                            <View style={[styles.checkBox, selected && styles.checkBoxActive]}>
-                                                {selected ? <Text style={styles.checkMark}>✓</Text> : null}
-                                            </View>
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </ScrollView>
-                        )}
+                        {renderTargetPickerContent()}
                     </View>
 
                     {/* Selection Summary Strip */}
                     {totalSelectedCount > 0 ? (
                         <View style={styles.selectionSummary}>
                             <Text style={styles.selectionSummaryTxt}>
-                                Selected: {[
-                                    selectedClassIds.length ? `${selectedClassIds.length} Class(es)` : '',
-                                    selectedParentIds.length ? `${selectedParentIds.length} Parent(s)` : '',
-                                    selectedTeacherIds.length ? `${selectedTeacherIds.length} Teacher(s)` : '',
-                                    selectedStudentIds.length ? `${selectedStudentIds.length} Student(s) → Parent(s)` : '',
-                                ].filter(Boolean).join(' • ')}
+                                Selected: {getSelectionSummaryText()}
                             </Text>
                         </View>
                     ) : null}
@@ -595,150 +860,7 @@ export default function PrincipalNotificationsScreen({ navigation, route }) {
                         />
                     }
                 >
-                    {loadingBatches ? (
-                        <ActivityIndicator size="large" color={BLUE} style={styles.recordsLoader} />
-                    ) : batches.length === 0 ? (
-                        <View style={styles.emptyCard}>
-                            <Text style={styles.emptyTitle}>No Sent Records Yet</Text>
-                            <Text style={styles.emptySub}>
-                                Notifications sent from the Send tab will appear here so you can mark who came and recall remaining pending recipients.
-                            </Text>
-                        </View>
-                    ) : (
-                        batches.map((batch) => {
-                            const expanded = expandedBatchId === batch.batchId;
-                            const recipients = Array.isArray(batch.recipients) ? batch.recipients : [];
-                            const recallingBatch = busyActionId === `batch-${batch.batchId}`;
-
-                            return (
-                                <View key={batch.batchId} style={styles.batchCard}>
-                                    <TouchableOpacity
-                                        onPress={() => setExpandedBatchId(expanded ? null : batch.batchId)}
-                                        activeOpacity={0.8}
-                                    >
-                                        <View style={styles.batchTopRow}>
-                                            <View style={styles.batchTitleWrap}>
-                                                <Text style={styles.batchTitle}>{batch.title}</Text>
-                                                <Text style={styles.batchMeta}>
-                                                    {batch.notificationType} • {batch.targetSummary} • {batch.createdAt}
-                                                </Text>
-                                            </View>
-                                            <Text style={styles.expandIcon}>{expanded ? '▲' : '▼'}</Text>
-                                        </View>
-
-                                        <Text style={styles.batchMsg} numberOfLines={expanded ? 6 : 2}>
-                                            {batch.message}
-                                        </Text>
-
-                                        {/* Live Attendance / Follow-up Counter Pills */}
-                                        <View style={styles.statsRow}>
-                                            <View style={styles.statPillBlue}>
-                                                <Text style={styles.statTxtBlue}>Total: {batch.totalRecipients}</Text>
-                                            </View>
-                                            <View style={styles.statPillGreen}>
-                                                <Text style={styles.statTxtGreen}>✓ Came: {batch.cameCount}</Text>
-                                            </View>
-                                            <View style={styles.statPillAmber}>
-                                                <Text style={styles.statTxtAmber}>⏳ Pending: {batch.pendingCount}</Text>
-                                            </View>
-                                            {batch.totalRecalls > 0 ? (
-                                                <View style={styles.statPillRed}>
-                                                    <Text style={styles.statTxtRed}>🔔 Recalls: {batch.totalRecalls}</Text>
-                                                </View>
-                                            ) : null}
-                                        </View>
-                                    </TouchableOpacity>
-
-                                    {expanded ? (
-                                        <View style={styles.expandedSection}>
-                                            {/* Recall Remaining Pending Button */}
-                                            {batch.pendingCount > 0 ? (
-                                                <TouchableOpacity
-                                                    style={styles.recallAllBtn}
-                                                    onPress={() => handleRecallBatch(batch)}
-                                                    disabled={recallingBatch}
-                                                    activeOpacity={0.85}
-                                                >
-                                                    {recallingBatch ? (
-                                                        <ActivityIndicator size="small" color={WHITE} />
-                                                    ) : (
-                                                        <Text style={styles.recallAllBtnText}>
-                                                            🔔 Recall Remaining ({batch.pendingCount} Pending)
-                                                        </Text>
-                                                    )}
-                                                </TouchableOpacity>
-                                            ) : (
-                                                <View style={styles.allDoneBanner}>
-                                                    <Text style={styles.allDoneText}>
-                                                        ✓ All {batch.totalRecipients} recipient(s) have come / responded!
-                                                    </Text>
-                                                </View>
-                                            )}
-
-                                            {/* Individual Recipient Checklist */}
-                                            {recipients.map((rec) => {
-                                                const isCame = String(rec.status || '').toLowerCase() === 'came';
-                                                const isBusy =
-                                                    busyActionId === `rec-${rec.recordId}` ||
-                                                    busyActionId === `rc-${rec.recordId}`;
-                                                return (
-                                                    <View
-                                                        key={rec.recordId}
-                                                        style={[
-                                                            styles.recRow,
-                                                            isCame ? styles.recRowCame : styles.recRowPending,
-                                                        ]}
-                                                    >
-                                                        <StudentAvatar
-                                                            picture={rec.studentPicture}
-                                                            name={rec.studentName || rec.recipientName}
-                                                            size={38}
-                                                        />
-                                                        <View style={styles.recCopy}>
-                                                            <Text style={styles.recName}>
-                                                                {rec.recipientName} ({rec.recipientRole})
-                                                            </Text>
-                                                            {rec.studentName ? (
-                                                                <Text style={styles.recSub}>
-                                                                    Student: {rec.studentName}
-                                                                    {rec.classLabel ? ` • ${rec.classLabel}` : ''}
-                                                                </Text>
-                                                            ) : null}
-                                                            <Text style={styles.recMeta}>
-                                                                {isCame
-                                                                    ? `✓ Came${rec.attendedAt ? ` at ${rec.attendedAt}` : ''}`
-                                                                    : `⏳ Pending${rec.recallCount > 0 ? ` • Recalled ${rec.recallCount}x` : ''}`}
-                                                            </Text>
-                                                        </View>
-                                                        <View style={styles.recActions}>
-                                                            <TouchableOpacity
-                                                                style={isCame ? styles.undoBtn : styles.cameBtn}
-                                                                onPress={() => handleToggleRecipientCame(rec)}
-                                                                disabled={isBusy}
-                                                            >
-                                                                <Text style={isCame ? styles.undoBtnText : styles.cameBtnText}>
-                                                                    {isCame ? 'Undo' : '✓ Came'}
-                                                                </Text>
-                                                            </TouchableOpacity>
-                                                            {!isCame ? (
-                                                                <TouchableOpacity
-                                                                    style={styles.singleRecallBtn}
-                                                                    onPress={() => handleRecallBatch(batch, rec)}
-                                                                    disabled={isBusy}
-                                                                >
-                                                                    <Text style={styles.singleRecallText}>Recall</Text>
-                                                                </TouchableOpacity>
-                                                            ) : null}
-                                                        </View>
-                                                    </View>
-                                                );
-                                            })}
-                                        </View>
-                                    ) : null}
-                                </View>
-                            );
-                        })
-                    )}
+                    {renderRecordsContent()}
                 </ScrollView>
             )}
         </SafeAreaView>

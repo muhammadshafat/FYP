@@ -15,6 +15,16 @@ import { Dropdown } from 'react-native-element-dropdown';
 import { getParentChildren, getRecipientNotifications } from '../../services/api';
 import StudentAvatar from '../StudentAvatar';
 
+// Helper: returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
 // ======================================================
 // MAIN SCREEN
 // ======================================================
@@ -26,6 +36,7 @@ const ParentDashboard = ({ navigation, route }) => {
     const pid = parent?.pid;
     const pname = parent?.pname || parent?.name || parent?.parentName || 'User';
 
+    // STATE VARIABLES
     // CHILDREN
     const [children, setChildren] = useState([]);
     const [selectedChild, setSelectedChild] = useState(null);
@@ -35,7 +46,9 @@ const ParentDashboard = ({ navigation, route }) => {
     const [unreadCount, setUnreadCount] = useState(0);
 
     // ANIMATION
+    // useRef keeps the animated value persistent across re-renders
     const headerAnim = useRef(new Animated.Value(0)).current;
+    // useRef keeps the animated value persistent across re-renders
     const cardAnim = useRef(new Animated.Value(0)).current;
 
     // INITIAL LOAD
@@ -49,18 +62,20 @@ const ParentDashboard = ({ navigation, route }) => {
     }, []);
 
     // Refresh unread count on first load and whenever we come back to this screen
+    // Keep useCallback because loadUnreadCount is in the useEffect dependency array below
     const loadUnreadCount = useCallback(async () => {
         if (pid === undefined || pid === null || String(pid).trim() === '') return;
         try {
             const res = await getRecipientNotifications('parent', String(pid).trim());
             const body = res?.data;
-            const list = Array.isArray(body)
-                ? body
-                : Array.isArray(body?.data)
-                    ? body.data
-                    : [];
+            let list = [];
+            if (Array.isArray(body)) {
+                list = body;
+            } else if (Array.isArray(body?.data)) {
+                list = body.data;
+            }
             const unread = list.filter((n) => {
-                const readValue = n?.isRead ?? n?.IsRead ?? false;
+                const readValue = firstDefined([n?.isRead, n?.IsRead], false);
                 return !(
                     readValue === true ||
                     readValue === 1 ||
@@ -150,6 +165,26 @@ const ParentDashboard = ({ navigation, route }) => {
         });
     };
 
+    const openSentRequests = () => {
+        navigation.navigate('SelectTutor', {
+            parent: parent,
+            child: selectedChild?.data,
+            initialTab: 'sent',
+        });
+    };
+
+    // RENDER HELPERS
+    const renderChildDropdownItem = (item) => (
+        <View style={styles.childDropdownItem}>
+            <StudentAvatar
+                picture={firstDefined([item?.data?.picture, item?.data?.Picture], undefined)}
+                name={item?.data?.sname || item?.label}
+                size={34}
+            />
+            <Text style={styles.childDropdownText}>{item.label}</Text>
+        </View>
+    );
+
     // Sends the parent object AND the parent id to the notification screen
     const openNotifications = () => {
         navigation.navigate('notificationinbox', {
@@ -229,23 +264,14 @@ const ParentDashboard = ({ navigation, route }) => {
                         placeholder="Choose your child"
                         value={selectedChild?.value || null}
                         onChange={handleChildChange}
-                        renderItem={(item) => (
-                            <View style={styles.childDropdownItem}>
-                                <StudentAvatar
-                                    picture={item?.data?.picture ?? item?.data?.Picture}
-                                    name={item?.data?.sname || item?.label}
-                                    size={34}
-                                />
-                                <Text style={styles.childDropdownText}>{item.label}</Text>
-                            </View>
-                        )}
+                        renderItem={renderChildDropdownItem}
                     />
                 )}
 
                 {selectedChild?.data ? (
                     <View style={styles.selectedChildPreview}>
                         <StudentAvatar
-                            picture={selectedChild.data.picture ?? selectedChild.data.Picture}
+                            picture={firstDefined([selectedChild.data.picture, selectedChild.data.Picture], undefined)}
                             name={selectedChild.data.sname}
                             size={48}
                         />
@@ -290,13 +316,7 @@ const ParentDashboard = ({ navigation, route }) => {
                     </TouchableOpacity>
                     <TouchableOpacity
                         style={[styles.outlineBtn, { marginTop: 10, width: '100%', alignItems: 'center' }]}
-                        onPress={() =>
-                            navigation.navigate('SelectTutor', {
-                                parent: parent,
-                                child: selectedChild?.data,
-                                initialTab: 'sent',
-                            })
-                        }
+                        onPress={openSentRequests}
                         activeOpacity={0.7}
                     >
                         <Text style={styles.outlineText}>View Sent Requests</Text>

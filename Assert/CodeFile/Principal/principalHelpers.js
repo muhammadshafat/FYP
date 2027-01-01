@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -25,105 +25,214 @@ export const PRINCIPAL_COLORS = {
   red: '#DC2626',
 };
 
-export const toList = (res) => {
-  const data = res?.data ?? res;
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  return [];
-};
-
-export const extractApiError = (error, fallback = 'Something went wrong. Please try again.') => {
-  if (!error?.response) {
-    return 'Could not reach the server. Check your connection and try again.';
-  }
-  const data = error.response.data;
-  if (typeof data === 'string' && data.trim()) return data.trim();
-  if (data?.message) return data.message;
-  if (data?.Message) return data.Message;
-  if (data?.title) return data.title;
-  if (data?.errors && typeof data.errors === 'object') {
-    const joined = Object.values(data.errors).flat().filter(Boolean).join('\n');
-    if (joined) return joined;
+// Returns the first value in the list that is not undefined or null
+function firstDefined(values, fallback) {
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== undefined && values[i] !== null) {
+      return values[i];
+    }
   }
   return fallback;
-};
+}
 
-export const normalizeClass = (c) => ({
-  cid: Number(c?.cid ?? c?.Cid ?? c?.csid ?? c?.Csid ?? c?.id ?? 0),
-  classId: Number(c?.classId ?? c?.ClassId ?? c?.cid ?? c?.Cid ?? 0),
-  cname: String(c?.cname ?? c?.Cname ?? c?.name ?? '').trim(),
-  section: String(c?.section ?? c?.Section ?? '').trim(),
-  schoolId: c?.schoolId ?? c?.SchoolId ?? c?.school_id ?? null,
-  tid: c?.tid ?? c?.Tid ?? null,
-  teacherName: c?.teacherName ?? c?.TeacherName ?? null,
-});
+// Safely extracts an array list from an axios API response
+export function toList(res) {
+  let data = res;
+  if (res && res.data !== undefined && res.data !== null) {
+    data = res.data;
+  }
+  if (Array.isArray(data)) {
+    return data;
+  }
+  if (data && Array.isArray(data.data)) {
+    return data.data;
+  }
+  return [];
+}
 
-export const sortClasses = (list) =>
-  [...list].sort((a, b) => {
-    const gradeA = parseInt(String(a.cname || '').match(/\d+/)?.[0] || '0', 10);
-    const gradeB = parseInt(String(b.cname || '').match(/\d+/)?.[0] || '0', 10);
-    if (gradeA !== gradeB) return gradeA - gradeB;
-    const nameCmp = String(a.cname || '').localeCompare(String(b.cname || ''));
-    if (nameCmp !== 0) return nameCmp;
+// Turns an API error object into a readable message for Alert boxes
+export function extractApiError(error, fallback) {
+  const defaultMessage = fallback || 'Something went wrong. Please try again.';
+  if (!error || !error.response) {
+    return 'Could not reach the server. Check your connection and try again.';
+  }
+
+  const data = error.response.data;
+  if (typeof data === 'string' && data.trim()) {
+    return data.trim();
+  }
+  if (data && data.message) {
+    return data.message;
+  }
+  if (data && data.Message) {
+    return data.Message;
+  }
+  if (data && data.title) {
+    return data.title;
+  }
+  if (data && data.errors && typeof data.errors === 'object') {
+    const messages = [];
+    const keys = Object.keys(data.errors);
+    for (let i = 0; i < keys.length; i++) {
+      const value = data.errors[keys[i]];
+      if (Array.isArray(value)) {
+        for (let j = 0; j < value.length; j++) {
+          if (value[j]) {
+            messages.push(value[j]);
+          }
+        }
+      } else if (value) {
+        messages.push(value);
+      }
+    }
+    if (messages.length > 0) {
+      return messages.join('\n');
+    }
+  }
+
+  return defaultMessage;
+}
+
+// Cleans up class data so property names match whether backend sends lowercase or PascalCase
+export function normalizeClass(c) {
+  const item = c || {};
+  return {
+    cid: Number(firstDefined([item.cid, item.Cid, item.csid, item.Csid, item.id], 0)),
+    classId: Number(firstDefined([item.classId, item.ClassId, item.cid, item.Cid], 0)),
+    cname: String(firstDefined([item.cname, item.Cname, item.name], '')).trim(),
+    section: String(firstDefined([item.section, item.Section], '')).trim(),
+    schoolId: firstDefined([item.schoolId, item.SchoolId, item.school_id], null),
+    tid: firstDefined([item.tid, item.Tid], null),
+    teacherName: firstDefined([item.teacherName, item.TeacherName], null),
+  };
+}
+
+// Sorts classes by grade number, then name, then section
+export function sortClasses(list) {
+  const copy = list.slice();
+  copy.sort(function (a, b) {
+    const matchA = String(a.cname || '').match(/\d+/);
+    const matchB = String(b.cname || '').match(/\d+/);
+    const gradeA = parseInt(matchA ? matchA[0] : '0', 10);
+    const gradeB = parseInt(matchB ? matchB[0] : '0', 10);
+
+    if (gradeA !== gradeB) {
+      return gradeA - gradeB;
+    }
+
+    const nameCompare = String(a.cname || '').localeCompare(String(b.cname || ''));
+    if (nameCompare !== 0) {
+      return nameCompare;
+    }
+
     return String(a.section || '').localeCompare(String(b.section || ''));
   });
+  return copy;
+}
 
-export const formatClassLabel = (cls) => {
-  if (!cls) return '';
-  return cls.section ? `${cls.cname} (${cls.section})` : cls.cname;
-};
+// Formats a class name with its section, e.g. "Class 5 (A)"
+export function formatClassLabel(cls) {
+  if (!cls) {
+    return '';
+  }
+  if (cls.section) {
+    return cls.cname + ' (' + cls.section + ')';
+  }
+  return cls.cname;
+}
 
-export const normalizeTeacher = (t) => ({
-  tid: Number(t?.tid ?? t?.Tid ?? t?.id ?? 0),
-  tname: String(t?.tname ?? t?.Tname ?? t?.name ?? '').trim(),
-  email: String(t?.email ?? t?.Email ?? '').trim(),
-  phoneno: String(t?.phoneno ?? t?.Phoneno ?? t?.phoneNumber ?? '').trim(),
-  password: String(t?.password ?? t?.Password ?? ''),
-  cid: t?.cid ?? t?.Cid ?? null,
-});
+// Cleans up teacher data from the backend
+export function normalizeTeacher(t) {
+  const item = t || {};
+  return {
+    tid: Number(firstDefined([item.tid, item.Tid, item.id], 0)),
+    tname: String(firstDefined([item.tname, item.Tname, item.name], '')).trim(),
+    email: String(firstDefined([item.email, item.Email], '')).trim(),
+    phoneno: String(firstDefined([item.phoneno, item.Phoneno, item.phoneNumber], '')).trim(),
+    password: String(firstDefined([item.password, item.Password], '')),
+    cid: firstDefined([item.cid, item.Cid], null),
+  };
+}
 
-export const normalizeSubject = (s) => ({
-  sid: Number(s?.sid ?? s?.Sid ?? s?.id ?? 0),
-  sname: String(s?.sname ?? s?.Sname ?? s?.name ?? '').trim(),
-  cid: s?.cid ?? s?.Cid ?? null,
-});
+// Cleans up subject data from the backend
+export function normalizeSubject(s) {
+  const item = s || {};
+  return {
+    sid: Number(firstDefined([item.sid, item.Sid, item.id], 0)),
+    sname: String(firstDefined([item.sname, item.Sname, item.name], '')).trim(),
+    cid: firstDefined([item.cid, item.Cid], null),
+  };
+}
 
-export const normalizeTutor = (t) => ({
-  id: Number(t?.id ?? t?.Id ?? t?.tuid ?? t?.Tuid ?? 0),
-  name: String(t?.name ?? t?.Name ?? '').trim(),
-  phoneNumber: String(t?.phoneNumber ?? t?.PhoneNumber ?? t?.phoneNo ?? '').trim(),
-  email: String(t?.email ?? t?.Email ?? '').trim(),
-});
+// Cleans up tutor data from the backend
+export function normalizeTutor(t) {
+  const item = t || {};
+  return {
+    id: Number(firstDefined([item.id, item.Id, item.tuid, item.Tuid], 0)),
+    name: String(firstDefined([item.name, item.Name], '')).trim(),
+    phoneNumber: String(firstDefined([item.phoneNumber, item.PhoneNumber, item.phoneNo], '')).trim(),
+    email: String(firstDefined([item.email, item.Email], '')).trim(),
+  };
+}
 
 /** Searchable selection modal shared across Principal management screens. */
-export function PickerModal({
-  visible,
-  title,
-  items,
-  keyExtractor,
-  getLabel,
-  getSubtitle,
-  getBadge,
-  emptyText = 'No items found.',
-  onSelect,
-  onClose,
-}) {
+export function PickerModal(props) {
+  const visible = props.visible;
+  const title = props.title;
+  const items = props.items;
+  const keyExtractor = props.keyExtractor;
+  const getLabel = props.getLabel;
+  const getSubtitle = props.getSubtitle;
+  const getBadge = props.getBadge;
+  const emptyText = props.emptyText || 'No items found.';
+  const onSelect = props.onSelect;
+  const onClose = props.onClose;
+
   const [query, setQuery] = useState('');
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((item) => {
+  // Filter the list based on the search box text
+  const searchText = query.trim().toLowerCase();
+  let filtered = items;
+  if (searchText) {
+    filtered = items.filter(function (item) {
       const label = String(getLabel(item) || '').toLowerCase();
-      const sub = String(getSubtitle ? getSubtitle(item) || '' : '').toLowerCase();
-      return label.includes(q) || sub.includes(q);
+      let subtitle = '';
+      if (getSubtitle) {
+        subtitle = String(getSubtitle(item) || '').toLowerCase();
+      }
+      return label.includes(searchText) || subtitle.includes(searchText);
     });
-  }, [items, query, getLabel, getSubtitle]);
+  }
 
-  const handleClose = () => {
+  function handleClose() {
     setQuery('');
     onClose();
-  };
+  }
+
+  function renderOption(info) {
+    const item = info.item;
+    const subtitle = getSubtitle ? getSubtitle(item) : '';
+    const badge = getBadge ? getBadge(item) : null;
+
+    function handlePick() {
+      setQuery('');
+      onSelect(item);
+    }
+
+    return (
+      <TouchableOpacity style={pickerStyles.row} onPress={handlePick}>
+        <View style={pickerStyles.rowTextWrap}>
+          <Text style={pickerStyles.rowLabel}>{getLabel(item)}</Text>
+          {subtitle ? <Text style={pickerStyles.rowSub}>{subtitle}</Text> : null}
+        </View>
+        {badge ? (
+          <View style={pickerStyles.badge}>
+            <Text style={pickerStyles.badgeText}>{badge}</Text>
+          </View>
+        ) : null}
+      </TouchableOpacity>
+    );
+  }
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
@@ -150,29 +259,7 @@ export function PickerModal({
             keyExtractor={keyExtractor}
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={<Text style={pickerStyles.emptyText}>{emptyText}</Text>}
-            renderItem={({ item }) => {
-              const subtitle = getSubtitle ? getSubtitle(item) : '';
-              const badge = getBadge ? getBadge(item) : null;
-              return (
-                <TouchableOpacity
-                  style={pickerStyles.row}
-                  onPress={() => {
-                    setQuery('');
-                    onSelect(item);
-                  }}
-                >
-                  <View style={pickerStyles.rowTextWrap}>
-                    <Text style={pickerStyles.rowLabel}>{getLabel(item)}</Text>
-                    {subtitle ? <Text style={pickerStyles.rowSub}>{subtitle}</Text> : null}
-                  </View>
-                  {badge ? (
-                    <View style={pickerStyles.badge}>
-                      <Text style={pickerStyles.badgeText}>{badge}</Text>
-                    </View>
-                  ) : null}
-                </TouchableOpacity>
-              );
-            }}
+            renderItem={renderOption}
           />
         </View>
       </TouchableOpacity>

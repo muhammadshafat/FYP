@@ -40,6 +40,17 @@ const RED = '#E53935';
 
 const STUDENT_LIST_MAX_HEIGHT = 320;
 
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0, false, and '' valid)
+const firstDefined = (values, fallback) => {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+};
+
 const normalizeRecordingUri = (uri) => {
     if (!uri) return null;
 
@@ -71,11 +82,15 @@ const getErrorMessage = (error) => {
     if (typeof data === 'string') {
         detail = data;
     } else if (data?.errors && typeof data.errors === 'object') {
-        detail = Object.entries(data.errors)
-            .map(([field, msgs]) =>
-                `${field}: ${[].concat(msgs).join(', ')}`
-            )
-            .join('\n');
+        const lines = [];
+        const entries = Object.entries(data.errors);
+        for (let i = 0; i < entries.length; i++) {
+            const field = entries[i][0];
+            const msgs = entries[i][1];
+            const combined = [].concat(msgs).join(', ');
+            lines.push(`${field}: ${combined}`);
+        }
+        detail = lines.join('\n');
     } else if (data?.message || data?.title || data?.error) {
         detail = data.message || data.title || data.error;
     }
@@ -181,7 +196,7 @@ const SelectList = ({
                 <View style={styles.itemLeftRow}>
                     {showAvatar ? (
                         <StudentAvatar
-                            picture={option.picture ?? option.Picture}
+                            picture={firstDefined([option.picture, option.Picture], undefined)}
                             name={getOptionLabel(option)}
                             size={34}
                         />
@@ -218,6 +233,39 @@ const SelectList = ({
         );
     });
 
+    const renderListBody = () => {
+        if (loading) {
+            return (
+                <ActivityIndicator
+                    color={BLUE}
+                    style={styles.loader}
+                />
+            );
+        }
+
+        if (options.length === 0) {
+            return (
+                <Text style={styles.emptyText}>
+                    {emptyText}
+                </Text>
+            );
+        }
+
+        if (maxHeight) {
+            return (
+                <ScrollView
+                    style={{ maxHeight }}
+                    nestedScrollEnabled
+                    keyboardShouldPersistTaps="handled"
+                >
+                    {items}
+                </ScrollView>
+            );
+        }
+
+        return items;
+    };
+
     return (
 
         <View style={styles.section}>
@@ -233,36 +281,7 @@ const SelectList = ({
             </View>
 
             <View style={styles.listContainer}>
-
-                {loading ? (
-
-                    <ActivityIndicator
-                        color={BLUE}
-                        style={styles.loader}
-                    />
-
-                ) : options.length === 0 ? (
-
-                    <Text style={styles.emptyText}>
-                        {emptyText}
-                    </Text>
-
-                ) : maxHeight ? (
-
-                    <ScrollView
-                        style={{ maxHeight }}
-                        nestedScrollEnabled
-                        keyboardShouldPersistTaps="handled"
-                    >
-                        {items}
-                    </ScrollView>
-
-                ) : (
-
-                    items
-
-                )}
-
+                {renderListBody()}
             </View>
 
             {footerText ? (
@@ -281,6 +300,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     const teacher = route?.params?.teacher;
     const tid = Number(teacher?.tid);
 
+    // State variables
     const [classes, setClasses] = useState([]);
     const [subjects, setSubjects] = useState([]);
     const [students, setStudents] = useState([]);
@@ -298,19 +318,20 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     const [loadingClassData, setLoadingClassData] = useState(false);
     const [submitting, setSubmitting] = useState(false);
 
-    // VOICE NOTE STATE
+    // Voice note state
     const [isRecording, setIsRecording] = useState(false);
     const [recordSeconds, setRecordSeconds] = useState(0);
     const [voiceUri, setVoiceUri] = useState(null);
     const [isPlaying, setIsPlaying] = useState(false);
 
-    const latestClassRef = useRef(null);
-    const submittingRef = useRef(false);
-    const mountedRef = useRef(true);
+    // Refs (values kept across renders without triggering re-renders)
+    const latestClassRef = useRef(null); // Tracks latest selected class to ignore stale API responses
+    const submittingRef = useRef(false); // Prevents double submission while a save request is running
+    const mountedRef = useRef(true); // Tracks whether this screen is still mounted before updating state
 
-    // VOICE NOTE REFS
-    const isRecordingRef = useRef(false);
-    const playerStartedRef = useRef(false);
+    // Voice note refs
+    const isRecordingRef = useRef(false); // Tracks live recording status inside cleanup callbacks
+    const playerStartedRef = useRef(false); // Tracks whether audio playback started for stop/resume
 
     useEffect(() => {
 
@@ -443,7 +464,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     (subResult.value?.data || []).map(s => ({
                         sid: Number(s.sid),
                         sname: s.sname,
-                        assignedToday: Boolean(s.assignedToday ?? s.AssignedToday),
+                        assignedToday: Boolean(firstDefined([s.assignedToday, s.AssignedToday], false)),
                     }))
                 );
 
@@ -471,9 +492,9 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                     (stuResult.value?.data || []).map(s => ({
                         sid: Number(s.sid),
                         sname: s.sname,
-                        picture: s.picture ?? s.Picture ?? null,
+                        picture: firstDefined([s.picture, s.Picture], null),
                         fatherName: String(
-                            s.fatherName ?? s.FatherName ?? s.parentName ?? s.ParentName ?? ''
+                            firstDefined([s.fatherName, s.FatherName, s.parentName, s.ParentName], '')
                         ).trim(),
                     }))
                 );
@@ -781,6 +802,24 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
     );
 
 
+    // Category and note-type button handlers
+    const handleSelectHomework = () => {
+        setCategory('HomeWork');
+    };
+
+    const handleSelectNote = () => {
+        setCategory('Note');
+    };
+
+    const handleSelectGeneralNote = () => {
+        setNoteType('general');
+        setSelectedSubject(null);
+    };
+
+    const handleSelectSubjectNote = () => {
+        setNoteType('subject');
+    };
+
     // GO BACK TO PREVIOUS SCREEN
     const handleBack = () => {
 
@@ -799,15 +838,14 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
         if (submittingRef.current) return;
 
         if (!isValid) {
+            let missingMessage = 'Select a class, at least one student, and add a description or voice note.';
+            if (category === 'HomeWork') {
+                missingMessage = 'Select a class, a subject, and add a description or voice note.';
+            } else if (noteType === 'subject') {
+                missingMessage = 'Select a class, a subject, at least one student, and add a description or voice note.';
+            }
 
-            Alert.alert(
-                'Missing information',
-                category === 'HomeWork'
-                    ? 'Select a class, a subject, and add a description or voice note.'
-                    : noteType === 'subject'
-                        ? 'Select a class, a subject, at least one student, and add a description or voice note.'
-                        : 'Select a class, at least one student, and add a description or voice note.'
-            );
+            Alert.alert('Missing information', missingMessage);
 
             return;
         }
@@ -906,9 +944,23 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
             );
 
 
-            const failed = selectedStudents.filter(
-                (_, index) => results[index].status === 'rejected'
-            );
+            const failed = [];
+            let firstError = null;
+            for (let i = 0; i < selectedStudents.length; i++) {
+                const result = results[i];
+                if (result.status === 'rejected') {
+                    failed.push(selectedStudents[i]);
+                    if (firstError === null) {
+                        firstError = result.reason;
+                    }
+                    console.log(
+                        'Note error:',
+                        result.reason?.response?.status,
+                        result.reason?.response?.data ||
+                        result.reason?.message
+                    );
+                }
+            }
 
 
             if (failed.length === 0) {
@@ -922,27 +974,6 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
                 return;
             }
-
-
-            const firstError = results.find(
-                r => r.status === 'rejected'
-            )?.reason;
-
-
-            results.forEach(result => {
-
-                if (result.status === 'rejected') {
-
-                    console.log(
-                        'Note error:',
-                        result.reason?.response?.status,
-                        result.reason?.response?.data ||
-                        result.reason?.message
-                    );
-
-                }
-
-            });
 
 
             if (mountedRef.current) {
@@ -983,6 +1014,70 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
 
     };
 
+    // Render helper for the voice recorder/player bar
+    const renderVoiceControls = () => {
+        if (isRecording) {
+            return (
+                <>
+                    <View style={styles.recDot} />
+
+                    <Text style={styles.voiceTime}>
+                        {formatTime(recordSeconds)}
+                    </Text>
+
+                    <TouchableOpacity
+                        style={styles.voiceStopBtn}
+                        onPress={stopRecording}
+                    >
+                        <Text style={styles.voiceBtnText}>
+                            ■ Stop
+                        </Text>
+                    </TouchableOpacity>
+                </>
+            );
+        }
+
+        if (voiceUri) {
+            return (
+                <>
+                    <TouchableOpacity
+                        style={styles.voicePlayBtn}
+                        onPress={togglePlayback}
+                        disabled={submitting}
+                    >
+                        <Text style={styles.voiceBtnText}>
+                            {isPlaying ? '❚❚ Pause' : '▶ Play'}
+                        </Text>
+                    </TouchableOpacity>
+
+                    <Text style={styles.voiceTime}>
+                        {formatTime(recordSeconds)}
+                    </Text>
+
+                    <TouchableOpacity
+                        onPress={deleteVoice}
+                        disabled={submitting}
+                    >
+                        <Text style={styles.voiceDeleteText}>
+                            Delete
+                        </Text>
+                    </TouchableOpacity>
+                </>
+            );
+        }
+
+        return (
+            <TouchableOpacity
+                style={styles.voiceRecordBtn}
+                onPress={startRecording}
+                disabled={submitting}
+            >
+                <Text style={styles.voiceBtnText}>
+                    🎤 Record
+                </Text>
+            </TouchableOpacity>
+        );
+    };
 
     return (
 
@@ -1029,7 +1124,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                                 category === 'HomeWork' &&
                                 styles.categoryActive,
                             ]}
-                            onPress={() => setCategory('HomeWork')}
+                            onPress={handleSelectHomework}
                             disabled={submitting}
                         >
 
@@ -1052,7 +1147,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                                 category === 'Note' &&
                                 styles.categoryActive,
                             ]}
-                            onPress={() => setCategory('Note')}
+                            onPress={handleSelectNote}
                             disabled={submitting}
                         >
 
@@ -1089,10 +1184,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                                         noteType === 'general' &&
                                         styles.noteTypeActive,
                                     ]}
-                                    onPress={() => {
-                                        setNoteType('general');
-                                        setSelectedSubject(null);
-                                    }}
+                                    onPress={handleSelectGeneralNote}
                                     disabled={submitting}
                                 >
                                     <Text
@@ -1112,7 +1204,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                                         noteType === 'subject' &&
                                         styles.noteTypeActive,
                                     ]}
-                                    onPress={() => setNoteType('subject')}
+                                    onPress={handleSelectSubjectNote}
                                     disabled={submitting}
                                 >
                                     <Text
@@ -1265,67 +1357,7 @@ const AddNewDiaryScreen = ({ navigation, route }) => {
                         </Text>
 
                         <View style={styles.voiceBox}>
-
-                            {isRecording ? (
-
-                                <>
-                                    <View style={styles.recDot} />
-
-                                    <Text style={styles.voiceTime}>
-                                        {formatTime(recordSeconds)}
-                                    </Text>
-
-                                    <TouchableOpacity
-                                        style={styles.voiceStopBtn}
-                                        onPress={stopRecording}
-                                    >
-                                        <Text style={styles.voiceBtnText}>
-                                            ■ Stop
-                                        </Text>
-                                    </TouchableOpacity>
-                                </>
-
-                            ) : voiceUri ? (
-
-                                <>
-                                    <TouchableOpacity
-                                        style={styles.voicePlayBtn}
-                                        onPress={togglePlayback}
-                                        disabled={submitting}
-                                    >
-                                        <Text style={styles.voiceBtnText}>
-                                            {isPlaying ? '❚❚ Pause' : '▶ Play'}
-                                        </Text>
-                                    </TouchableOpacity>
-
-                                    <Text style={styles.voiceTime}>
-                                        {formatTime(recordSeconds)}
-                                    </Text>
-
-                                    <TouchableOpacity
-                                        onPress={deleteVoice}
-                                        disabled={submitting}
-                                    >
-                                        <Text style={styles.voiceDeleteText}>
-                                            Delete
-                                        </Text>
-                                    </TouchableOpacity>
-                                </>
-
-                            ) : (
-
-                                <TouchableOpacity
-                                    style={styles.voiceRecordBtn}
-                                    onPress={startRecording}
-                                    disabled={submitting}
-                                >
-                                    <Text style={styles.voiceBtnText}>
-                                        🎤 Record
-                                    </Text>
-                                </TouchableOpacity>
-
-                            )}
-
+                            {renderVoiceControls()}
                         </View>
 
                     </View>

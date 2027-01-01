@@ -32,38 +32,84 @@ const CLASS_OPTIONS = [
 const ROLE_TYPES = ['Class Teacher', 'Subject Teacher'];
 
 // â”€â”€â”€ Reusable Field Label â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const FieldLabel = ({ label }) => (
-    <Text style={styles.label}>{label}</Text>
-);
+function FieldLabel({ label }) {
+    return <Text style={styles.label}>{label}</Text>;
+}
 
 // â”€â”€â”€ Custom Text Input â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const FormInput = ({ icon, placeholder, value, onChangeText, keyboardType, autoCapitalize }) => (
-    <View style={styles.inputWrapper}>
-        {icon ? <Text style={styles.inputIcon}>{icon}</Text> : null}
-        <TextInput
-            style={[styles.input, icon && styles.inputWithIcon]}
-            placeholder={placeholder}
-            placeholderTextColor="#AAAAAA"
-            value={value}
-            onChangeText={onChangeText}
-            keyboardType={keyboardType || 'default'}
-            autoCapitalize={autoCapitalize || 'sentences'}
-        />
-    </View>
-);
+function FormInput({ icon, placeholder, value, onChangeText, keyboardType, autoCapitalize }) {
+    return (
+        <View style={styles.inputWrapper}>
+            {icon ? <Text style={styles.inputIcon}>{icon}</Text> : null}
+            <TextInput
+                style={[styles.input, icon && styles.inputWithIcon]}
+                placeholder={placeholder}
+                placeholderTextColor="#AAAAAA"
+                value={value}
+                onChangeText={onChangeText}
+                keyboardType={keyboardType || 'default'}
+                autoCapitalize={autoCapitalize || 'sentences'}
+            />
+        </View>
+    );
+}
 
 // â”€â”€â”€ Class Dropdown â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const ClassDropdown = ({ selected, onSelect }) => {
+function ClassDropdown({ selected, onSelect }) {
     const [visible, setVisible] = useState(false);
+
+    function openDropdown() {
+        setVisible(true);
+    }
+
+    function closeDropdown() {
+        setVisible(false);
+    }
+
+    function keyExtractor(item) {
+        return item;
+    }
+
+    function renderClassItem({ item }) {
+        return (
+            <TouchableOpacity
+                style={[
+                    styles.dropdownItem,
+                    selected === item && styles.dropdownItemActive,
+                ]}
+                onPress={function () {
+                    onSelect(item);
+                    setVisible(false);
+                }}
+            >
+                <Text
+                    style={[
+                        styles.dropdownItemText,
+                        selected === item && styles.dropdownItemTextActive,
+                    ]}
+                >
+                    {item}
+                </Text>
+                {selected === item && (
+                    <Text style={styles.dropdownCheck}>âœ“</Text>
+                )}
+            </TouchableOpacity>
+        );
+    }
+
+    let triggerStyle = styles.dropdownPlaceholder;
+    if (selected) {
+        triggerStyle = styles.dropdownSelected;
+    }
 
     return (
         <>
             <TouchableOpacity
                 style={styles.dropdownTrigger}
                 activeOpacity={0.8}
-                onPress={() => setVisible(true)}
+                onPress={openDropdown}
             >
-                <Text style={selected ? styles.dropdownSelected : styles.dropdownPlaceholder}>
+                <Text style={triggerStyle}>
                     {selected || 'Select a class'}
                 </Text>
                 <Text style={styles.dropdownChevron}>âŒ„</Text>
@@ -74,89 +120,74 @@ const ClassDropdown = ({ selected, onSelect }) => {
                 visible={visible}
                 transparent
                 animationType="fade"
-                onRequestClose={() => setVisible(false)}
+                onRequestClose={closeDropdown}
             >
                 <TouchableOpacity
                     style={styles.modalOverlay}
                     activeOpacity={1}
-                    onPress={() => setVisible(false)}
+                    onPress={closeDropdown}
                 >
                     <View style={styles.dropdownModal}>
                         <Text style={styles.dropdownModalTitle}>Select a Class</Text>
                         <FlatList
                             data={CLASS_OPTIONS}
-                            keyExtractor={(item) => item}
+                            keyExtractor={keyExtractor}
                             showsVerticalScrollIndicator={false}
-                            renderItem={({ item }) => (
-                                <TouchableOpacity
-                                    style={[
-                                        styles.dropdownItem,
-                                        selected === item && styles.dropdownItemActive,
-                                    ]}
-                                    onPress={() => {
-                                        onSelect(item);
-                                        setVisible(false);
-                                    }}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.dropdownItemText,
-                                            selected === item && styles.dropdownItemTextActive,
-                                        ]}
-                                    >
-                                        {item}
-                                    </Text>
-                                    {selected === item && (
-                                        <Text style={styles.dropdownCheck}>âœ“</Text>
-                                    )}
-                                </TouchableOpacity>
-                            )}
+                            renderItem={renderClassItem}
                         />
                     </View>
                 </TouchableOpacity>
             </Modal>
         </>
     );
-};
+}
 
 // â”€â”€â”€ Role Toggle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const RoleToggle = ({ selected, onSelect }) => (
-    <View style={styles.toggleWrapper}>
-        {ROLE_TYPES.map((role) => {
-            const isActive = selected === role;
-            return (
-                <TouchableOpacity
-                    key={role}
-                    style={[styles.toggleBtn, isActive && styles.toggleBtnActive]}
-                    onPress={() => onSelect(role)}
-                    activeOpacity={0.8}
-                >
-                    <Text style={[styles.toggleText, isActive && styles.toggleTextActive]}>
-                        {role}
-                    </Text>
-                </TouchableOpacity>
-            );
-        })}
-    </View>
-);
+function RoleToggle({ selected, onSelect }) {
+    function renderRoleButton(role) {
+        const isActive = selected === role;
+        return (
+            <TouchableOpacity
+                key={role}
+                style={[styles.toggleBtn, isActive && styles.toggleBtnActive]}
+                onPress={function () {
+                    onSelect(role);
+                }}
+                activeOpacity={0.8}
+            >
+                <Text style={[styles.toggleText, isActive && styles.toggleTextActive]}>
+                    {role}
+                </Text>
+            </TouchableOpacity>
+        );
+    }
+
+    return (
+        <View style={styles.toggleWrapper}>
+            {ROLE_TYPES.map(renderRoleButton)}
+        </View>
+    );
+}
 
 // â”€â”€â”€ Avatar Picker â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const AvatarPicker = ({ photo, onPress }) => (
-    <TouchableOpacity style={styles.avatarWrapper} onPress={onPress} activeOpacity={0.8}>
-        <View style={styles.avatarCircle}>
-            {photo ? (
-                <Image source={{ uri: photo }} style={styles.avatarImage} />
-            ) : (
-                <Text style={styles.avatarIcon}>ðŸ‘¤</Text>
-            )}
-            {/* Camera badge */}
-            <View style={styles.cameraBadge}>
-                <Text style={styles.cameraIcon}>ðŸ“·</Text>
+function AvatarPicker({ photo, onPress }) {
+    return (
+        <TouchableOpacity style={styles.avatarWrapper} onPress={onPress} activeOpacity={0.8}>
+            <View style={styles.avatarCircle}>
+                {photo ? (
+                    <Image source={{ uri: photo }} style={styles.avatarImage} />
+                ) : (
+                    <Text style={styles.avatarIcon}>ðŸ‘¤</Text>
+                )}
+                {/* Camera badge */}
+                <View style={styles.cameraBadge}>
+                    <Text style={styles.cameraIcon}>ðŸ“·</Text>
+                </View>
             </View>
-        </View>
-        <Text style={styles.avatarLabel}>Add Teacher Photo</Text>
-    </TouchableOpacity>
-);
+            <Text style={styles.avatarLabel}>Add Teacher Photo</Text>
+        </TouchableOpacity>
+    );
+}
 
 // â”€â”€â”€ Main Screen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 export default function AddNewTeacherScreen({ navigation }) {
@@ -169,16 +200,22 @@ export default function AddNewTeacherScreen({ navigation }) {
     const [assignedClass, setAssignedClass] = useState('');
     const [loading, setLoading] = useState(false);
 
-    const handlePhotoPress = () => {
+    function handleGoBack() {
+        if (navigation) {
+            navigation.goBack();
+        }
+    }
+
+    function handlePhotoPress() {
         // Integrate react-native-image-picker or expo-image-picker here
         Alert.alert('Add Photo', 'Choose an option', [
-            { text: 'Camera', onPress: () => console.log('Open Camera') },
-            { text: 'Gallery', onPress: () => console.log('Open Gallery') },
+            { text: 'Camera', onPress: function () { console.log('Open Camera'); } },
+            { text: 'Gallery', onPress: function () { console.log('Open Gallery'); } },
             { text: 'Cancel', style: 'cancel' },
         ]);
-    };
+    }
 
-    const validateForm = () => {
+    function validateForm() {
         if (!fullName.trim()) {
             Alert.alert('Validation', 'Please enter the teacher\'s full name.');
             return false;
@@ -200,33 +237,42 @@ export default function AddNewTeacherScreen({ navigation }) {
             return false;
         }
         return true;
-    };
+    }
 
-    const handleSave = async () => {
-        if (!validateForm()) return;
+    async function handleSave() {
+        if (!validateForm()) {
+            return;
+        }
         setLoading(true);
         try {
             const teacherData = {
-                photo,
-                fullName,
-                email,
-                phone,
-                subject,
-                roleType,
-                assignedClass,
+                photo: photo,
+                fullName: fullName,
+                email: email,
+                phone: phone,
+                subject: subject,
+                roleType: roleType,
+                assignedClass: assignedClass,
             };
             // TODO: Replace with your actual API call
             console.log('Saving teacher:', teacherData);
-            await new Promise((res) => setTimeout(res, 1000)); // simulate API
+            await new Promise(function (res) {
+                setTimeout(res, 1000);
+            }); // simulate API
             Alert.alert('Success', 'Teacher profile saved successfully!', [
-                { text: 'OK', onPress: () => navigation?.goBack() },
+                { text: 'OK', onPress: handleGoBack },
             ]);
         } catch (error) {
             Alert.alert('Error', 'Failed to save teacher profile. Please try again.');
         } finally {
             setLoading(false);
         }
-    };
+    }
+
+    let saveButtonText = 'Save Teacher Profile';
+    if (loading) {
+        saveButtonText = 'Saving...';
+    }
 
     return (
         <SafeAreaView style={styles.safeArea}>
@@ -236,7 +282,7 @@ export default function AddNewTeacherScreen({ navigation }) {
             <View style={styles.header}>
                 <TouchableOpacity
                     style={styles.backBtn}
-                    onPress={() => navigation?.goBack()}
+                    onPress={handleGoBack}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
                     <Text style={styles.backArrow}>â†</Text>
@@ -326,7 +372,7 @@ export default function AddNewTeacherScreen({ navigation }) {
                 >
                     <Text style={styles.saveBtnIcon}>ðŸ’¾</Text>
                     <Text style={styles.saveBtnText}>
-                        {loading ? 'Saving...' : 'Save Teacher Profile'}
+                        {saveButtonText}
                     </Text>
                 </TouchableOpacity>
             </View>

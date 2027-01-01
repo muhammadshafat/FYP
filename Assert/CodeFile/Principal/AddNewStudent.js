@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -33,21 +33,37 @@ import {
     toList,
 } from './principalHelpers';
 
-const normalizeStudent = (s) => ({
-    sid: Number(s?.sid ?? s?.Sid ?? s?.id ?? 0),
-    sname: String(s?.sname ?? s?.Sname ?? s?.name ?? '').trim(),
-    pid: String(s?.pid ?? s?.Pid ?? '').trim(),
-    cid: Number(s?.cid ?? s?.Cid ?? 0),
-    picture: s?.picture ?? s?.Picture ?? null,
-});
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
 
-const normalizeParentOption = (p) => ({
-    pid: String(p?.pid ?? p?.Pid ?? '').trim(),
-    pname: String(p?.pname ?? p?.Pname ?? '').trim(),
-    phoneno: String(p?.phoneno ?? p?.Phoneno ?? '').trim(),
-});
+function normalizeStudent(s) {
+    return {
+        sid: Number(firstDefined([s?.sid, s?.Sid, s?.id], 0)),
+        sname: String(firstDefined([s?.sname, s?.Sname, s?.name], '')).trim(),
+        pid: String(firstDefined([s?.pid, s?.Pid], '')).trim(),
+        cid: Number(firstDefined([s?.cid, s?.Cid], 0)),
+        picture: firstDefined([s?.picture, s?.Picture], null),
+    };
+}
+
+function normalizeParentOption(p) {
+    return {
+        pid: String(firstDefined([p?.pid, p?.Pid], '')).trim(),
+        pname: String(firstDefined([p?.pname, p?.Pname], '')).trim(),
+        phoneno: String(firstDefined([p?.phoneno, p?.Phoneno], '')).trim(),
+    };
+}
 
 export default function AddNewStudentScreen({ navigation }) {
+    // ─── State variables ──────────────────────────────────────────────────────
     const [mode, setMode] = useState('form'); // 'form' | 'list'
     const [students, setStudents] = useState([]);
     const [classes, setClasses] = useState([]);
@@ -71,20 +87,55 @@ export default function AddNewStudentScreen({ navigation }) {
 
     const isEditing = editingStudent !== null;
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadAll = useCallback(async (isRefresh = false) => {
         try {
-            if (isRefresh) setRefreshing(true);
-            else setLoadingData(true);
+            if (isRefresh) {
+                setRefreshing(true);
+            } else {
+                setLoadingData(true);
+            }
 
-            const [stuRes, clsRes, parRes] = await Promise.all([
+            const results = await Promise.all([
                 getAllStudents(),
                 getAllClasses(),
                 getAllParents().catch(() => ({ data: [] })),
             ]);
+            const stuRes = results[0];
+            const clsRes = results[1];
+            const parRes = results[2];
 
-            setStudents(toList(stuRes).map(normalizeStudent).filter((s) => s.sid > 0));
-            setClasses(sortClasses(toList(clsRes).map(normalizeClass).filter((c) => c.cid > 0)));
-            setParents(toList(parRes).map(normalizeParentOption).filter((p) => p.pid !== ''));
+            const rawStudents = toList(stuRes);
+            const studentList = [];
+            for (let i = 0; i < rawStudents.length; i += 1) {
+                const student = normalizeStudent(rawStudents[i]);
+                if (student.sid > 0) {
+                    studentList.push(student);
+                }
+            }
+
+            const rawClasses = toList(clsRes);
+            const normalizedClasses = [];
+            for (let i = 0; i < rawClasses.length; i += 1) {
+                const cls = normalizeClass(rawClasses[i]);
+                if (cls.cid > 0) {
+                    normalizedClasses.push(cls);
+                }
+            }
+
+            const rawParents = toList(parRes);
+            const parentList = [];
+            for (let i = 0; i < rawParents.length; i += 1) {
+                const parent = normalizeParentOption(rawParents[i]);
+                if (parent.pid !== '') {
+                    parentList.push(parent);
+                }
+            }
+
+            setStudents(studentList);
+            setClasses(sortClasses(normalizedClasses));
+            setParents(parentList);
         } catch (error) {
             Alert.alert('Error', extractApiError(error, 'Could not load students.'));
         } finally {
@@ -97,25 +148,24 @@ export default function AddNewStudentScreen({ navigation }) {
         loadAll();
     }, [loadAll]);
 
-    const classLabelMap = useMemo(() => {
-        const map = {};
-        classes.forEach((c) => {
-            map[c.cid] = formatClassLabel(c);
-        });
-        return map;
-    }, [classes]);
+    // ─── Lookup objects & search filter ───────────────────────────────────────
+    const classLabelMap = {};
+    for (let i = 0; i < classes.length; i += 1) {
+        const c = classes[i];
+        classLabelMap[c.cid] = formatClassLabel(c);
+    }
 
-    const parentNameMap = useMemo(() => {
-        const map = {};
-        parents.forEach((p) => {
-            map[p.pid] = p.pname;
-        });
-        return map;
-    }, [parents]);
+    const parentNameMap = {};
+    for (let i = 0; i < parents.length; i += 1) {
+        const p = parents[i];
+        parentNameMap[p.pid] = p.pname;
+    }
 
-    const filteredStudents = useMemo(() => {
+    function getFilteredStudents() {
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return students;
+        if (!q) {
+            return students;
+        }
         return students.filter((s) => {
             const cls = (classLabelMap[s.cid] || '').toLowerCase();
             const par = (parentNameMap[s.pid] || '').toLowerCase();
@@ -126,9 +176,54 @@ export default function AddNewStudentScreen({ navigation }) {
                 par.includes(q)
             );
         });
-    }, [students, searchQuery, classLabelMap, parentNameMap]);
+    }
 
-    const resetForm = () => {
+    const filteredStudents = getFilteredStudents();
+
+    // ─── Form & button handlers ───────────────────────────────────────────────
+    function handleGoBack() {
+        navigation?.goBack?.();
+    }
+
+    function handleSelectFormTab() {
+        setMode('form');
+    }
+
+    function handleSelectListTab() {
+        setMode('list');
+    }
+
+    function handleRefresh() {
+        loadAll(true);
+    }
+
+    function handleOpenClassPicker() {
+        setShowClassPicker(true);
+    }
+
+    function handleCloseClassPicker() {
+        setShowClassPicker(false);
+    }
+
+    function handleSelectClass(item) {
+        setSelectedClass(item);
+        setShowClassPicker(false);
+    }
+
+    function handleOpenParentPicker() {
+        setShowParentPicker(true);
+    }
+
+    function handleCloseParentPicker() {
+        setShowParentPicker(false);
+    }
+
+    function handleSelectParent(item) {
+        setCnic(item.pid);
+        setShowParentPicker(false);
+    }
+
+    function resetForm() {
         setEditingStudent(null);
         setStudentName('');
         setStudentPassword('');
@@ -137,9 +232,9 @@ export default function AddNewStudentScreen({ navigation }) {
         setPickedPhoto(null);
         setExistingPicture(null);
         setPictureRemoved(false);
-    };
+    }
 
-    const startEdit = (student) => {
+    function startEdit(student) {
         setEditingStudent(student);
         setStudentName(student.sname);
         setStudentPassword('');
@@ -150,9 +245,9 @@ export default function AddNewStudentScreen({ navigation }) {
         setExistingPicture(student.picture || null);
         setPictureRemoved(false);
         setMode('form');
-    };
+    }
 
-    const handlePickStudentPhoto = async () => {
+    async function handlePickStudentPhoto() {
         try {
             const result = await launchImageLibrary({
                 mediaType: 'photo',
@@ -172,15 +267,15 @@ export default function AddNewStudentScreen({ navigation }) {
         } catch (err) {
             Alert.alert('Error', err?.message || 'Could not open system files.');
         }
-    };
+    }
 
-    const handleRemovePhoto = () => {
+    function handleRemovePhoto() {
         setPickedPhoto(null);
         setExistingPicture(null);
         setPictureRemoved(true);
-    };
+    }
 
-    const validateForm = () => {
+    function validateForm() {
         if (!studentName.trim()) {
             Alert.alert('Validation Error', "Please enter the student's name.");
             return false;
@@ -202,9 +297,9 @@ export default function AddNewStudentScreen({ navigation }) {
             return false;
         }
         return true;
-    };
+    }
 
-    const handleSave = async () => {
+    async function handleSave() {
         if (!validateForm()) return;
 
         setSaving(true);
@@ -222,8 +317,10 @@ export default function AddNewStudentScreen({ navigation }) {
                 password: studentPassword,
                 pid: cnic.trim(),
                 cid: selectedClass.cid,
-                ...(pictureValue !== undefined ? { picture: pictureValue } : {}),
             };
+            if (pictureValue !== undefined) {
+                payload.picture = pictureValue;
+            }
 
             if (isEditing) {
                 await updateStudent({ ...payload, sid: editingStudent.sid });
@@ -244,9 +341,9 @@ export default function AddNewStudentScreen({ navigation }) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleDelete = (student) => {
+    function handleDelete(student) {
         Alert.alert(
             'Delete Student',
             `Are you sure you want to delete "${student.sname}"?`,
@@ -274,22 +371,82 @@ export default function AddNewStudentScreen({ navigation }) {
                 },
             ]
         );
-    };
+    }
+
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function getPhotoHintText() {
+        if (pickedPhoto?.fileName) {
+            return `Selected: ${pickedPhoto.fileName}`;
+        }
+        if (existingPicture) {
+            return 'Saved picture attached';
+        }
+        return 'Select a photo from device gallery / files';
+    }
+
+    function getParentSubtitle(item) {
+        if (item.phoneno) {
+            return `CNIC: ${item.pid} • ${item.phoneno}`;
+        }
+        return `CNIC: ${item.pid}`;
+    }
+
+    function renderStudentItem({ item }) {
+        const classLabel = classLabelMap[item.cid] || `Class ID ${item.cid}`;
+        let parentLabel = item.pid;
+        if (parentNameMap[item.pid]) {
+            parentLabel = `${parentNameMap[item.pid]} (${item.pid})`;
+        }
+
+        return (
+            <View style={styles.card}>
+                <StudentAvatar
+                    picture={item.picture}
+                    name={item.sname}
+                    size={48}
+                    style={styles.listAvatar}
+                />
+                <View style={styles.cardInfo}>
+                    <Text style={styles.cardTitle}>{item.sname}</Text>
+                    <Text style={styles.cardBadge}>{classLabel}</Text>
+                    <Text style={styles.cardSub}>Parent: {parentLabel}</Text>
+                </View>
+                <View style={styles.cardActions}>
+                    <TouchableOpacity
+                        style={styles.editBtn}
+                        onPress={() => startEdit(item)}
+                    >
+                        <Text style={styles.editBtnText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={() => handleDelete(item)}
+                    >
+                        <Text style={styles.deleteBtnText}>Delete</Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        );
+    }
+
+    const hasPhoto = Boolean(pickedPhoto || existingPicture);
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+            {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack?.()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backArrow}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Manage Students</Text>
                 <View style={styles.headerSpacer} />
             </View>
 
+            {/* Tabs */}
             <View style={styles.tabRow}>
                 <TouchableOpacity
                     style={[styles.tabBtn, mode === 'form' && styles.tabBtnActive]}
-                    onPress={() => setMode('form')}
+                    onPress={handleSelectFormTab}
                 >
                     <Text style={[styles.tabText, mode === 'form' && styles.tabTextActive]}>
                         {isEditing ? 'Edit Student' : '+ Add Student'}
@@ -297,7 +454,7 @@ export default function AddNewStudentScreen({ navigation }) {
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={[styles.tabBtn, mode === 'list' && styles.tabBtnActive]}
-                    onPress={() => setMode('list')}
+                    onPress={handleSelectListTab}
                 >
                     <Text style={[styles.tabText, mode === 'list' && styles.tabTextActive]}>
                         All Students ({students.length})
@@ -330,13 +487,7 @@ export default function AddNewStudentScreen({ navigation }) {
                         />
                         <View style={styles.photoPickerMeta}>
                             <Text style={styles.photoTitle}>Student Picture</Text>
-                            <Text style={styles.photoHint}>
-                                {pickedPhoto?.fileName
-                                    ? `Selected: ${pickedPhoto.fileName}`
-                                    : existingPicture
-                                        ? 'Saved picture attached'
-                                        : 'Select a photo from device gallery / files'}
-                            </Text>
+                            <Text style={styles.photoHint}>{getPhotoHintText()}</Text>
                             <View style={styles.photoBtnRow}>
                                 <TouchableOpacity
                                     style={styles.photoPickBtn}
@@ -344,10 +495,10 @@ export default function AddNewStudentScreen({ navigation }) {
                                     disabled={saving}
                                 >
                                     <Text style={styles.photoPickBtnText}>
-                                        {pickedPhoto || existingPicture ? 'Change Picture' : 'Select Picture'}
+                                        {hasPhoto ? 'Change Picture' : 'Select Picture'}
                                     </Text>
                                 </TouchableOpacity>
-                                {(pickedPhoto || existingPicture) ? (
+                                {hasPhoto ? (
                                     <TouchableOpacity
                                         style={styles.photoRemoveBtn}
                                         onPress={handleRemovePhoto}
@@ -385,7 +536,7 @@ export default function AddNewStudentScreen({ navigation }) {
                     <View style={styles.labelRow}>
                         <Text style={styles.label}>Parent CNIC</Text>
                         {parents.length > 0 ? (
-                            <TouchableOpacity onPress={() => setShowParentPicker(true)}>
+                            <TouchableOpacity onPress={handleOpenParentPicker}>
                                 <Text style={styles.pickLink}>Pick from list</Text>
                             </TouchableOpacity>
                         ) : null}
@@ -403,7 +554,7 @@ export default function AddNewStudentScreen({ navigation }) {
                     <Text style={styles.label}>Class & Section</Text>
                     <TouchableOpacity
                         style={styles.dropdown}
-                        onPress={() => setShowClassPicker(true)}
+                        onPress={handleOpenClassPicker}
                     >
                         <Text style={selectedClass ? styles.dropdownText : styles.dropdownPlaceholder}>
                             {selectedClass ? formatClassLabel(selectedClass) : 'Select a class section'}
@@ -442,45 +593,13 @@ export default function AddNewStudentScreen({ navigation }) {
                             data={filteredStudents}
                             keyExtractor={(item) => String(item.sid)}
                             refreshControl={
-                                <RefreshControl refreshing={refreshing} onRefresh={() => loadAll(true)} />
+                                <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
                             }
                             ListEmptyComponent={
                                 <Text style={styles.emptyText}>No students found.</Text>
                             }
                             contentContainerStyle={styles.listContent}
-                            renderItem={({ item }) => (
-                                <View style={styles.card}>
-                                    <StudentAvatar
-                                        picture={item.picture}
-                                        name={item.sname}
-                                        size={48}
-                                        style={styles.listAvatar}
-                                    />
-                                    <View style={styles.cardInfo}>
-                                        <Text style={styles.cardTitle}>{item.sname}</Text>
-                                        <Text style={styles.cardBadge}>
-                                            {classLabelMap[item.cid] || `Class ID ${item.cid}`}
-                                        </Text>
-                                        <Text style={styles.cardSub}>
-                                            Parent: {parentNameMap[item.pid] ? `${parentNameMap[item.pid]} (${item.pid})` : item.pid}
-                                        </Text>
-                                    </View>
-                                    <View style={styles.cardActions}>
-                                        <TouchableOpacity
-                                            style={styles.editBtn}
-                                            onPress={() => startEdit(item)}
-                                        >
-                                            <Text style={styles.editBtnText}>Edit</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.deleteBtn}
-                                            onPress={() => handleDelete(item)}
-                                        >
-                                            <Text style={styles.deleteBtnText}>Delete</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-                            )}
+                            renderItem={renderStudentItem}
                         />
                     )}
                 </View>
@@ -493,11 +612,8 @@ export default function AddNewStudentScreen({ navigation }) {
                 keyExtractor={(item) => String(item.cid)}
                 getLabel={(item) => formatClassLabel(item)}
                 emptyText="No classes found."
-                onSelect={(item) => {
-                    setSelectedClass(item);
-                    setShowClassPicker(false);
-                }}
-                onClose={() => setShowClassPicker(false)}
+                onSelect={handleSelectClass}
+                onClose={handleCloseClassPicker}
             />
 
             <PickerModal
@@ -506,13 +622,10 @@ export default function AddNewStudentScreen({ navigation }) {
                 items={parents}
                 keyExtractor={(item) => item.pid}
                 getLabel={(item) => item.pname}
-                getSubtitle={(item) => `CNIC: ${item.pid}${item.phoneno ? ` • ${item.phoneno}` : ''}`}
+                getSubtitle={getParentSubtitle}
                 emptyText="No parents found."
-                onSelect={(item) => {
-                    setCnic(item.pid);
-                    setShowParentPicker(false);
-                }}
-                onClose={() => setShowParentPicker(false)}
+                onSelect={handleSelectParent}
+                onClose={handleCloseParentPicker}
             />
         </SafeAreaView>
     );

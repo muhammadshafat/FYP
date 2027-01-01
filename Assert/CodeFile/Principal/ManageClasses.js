@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Dropdown } from 'react-native-element-dropdown';
 import { getAllTeachers, getAllClasses, updateClassTeachers } from '../../services/api'; // adjust path
 
+// ─── Colors ───────────────────────────────────────────────────────────────────
 const BLUE = '#2979FF';
 const BLUE_LIGHT = '#E8F0FE';
 const TEXT_DARK = '#1A2233';
@@ -22,17 +23,34 @@ const BORDER = '#E0E4EA';
 const WHITE = '#FFFFFF';
 const AMBER = '#F59E0B';
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
 // Handles both axios responses ({ data: [...] }) and plain arrays
-const toList = (res) => {
-    const data = res?.data ?? res;
+function toList(res) {
+    const data = firstDefined([res?.data], res);
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.data)) return data.data;
     return [];
-};
+}
 
-const idOf = (value) => (value === undefined || value === null || value === '' ? null : String(value));
+function idOf(value) {
+    if (value === undefined || value === null || value === '') {
+        return null;
+    }
+    return String(value);
+}
 
 export default function ManageClassesScreen({ navigation }) {
+    // ─── State variables ──────────────────────────────────────────────────────
     const [teachers, setTeachers] = useState([]);   // [{ id, rawId, name }]
     const [classes, setClasses] = useState([]);     // [{ id, rawId, name, teacherId }]
     const [pending, setPending] = useState({});     // { [classId]: newTeacherId }
@@ -41,37 +59,60 @@ export default function ManageClassesScreen({ navigation }) {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
 
-    // STEP 1: fetch all teachers, STEP 2: fetch all classes
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const load = useCallback(async (isRefresh = false) => {
-        isRefresh ? setRefreshing(true) : setLoading(true);
+        if (isRefresh) {
+            setRefreshing(true);
+        } else {
+            setLoading(true);
+        }
         setError('');
 
         try {
             const teacherRes = await getAllTeachers();
-            const teacherList = toList(teacherRes)
-                .map((t) => ({
-                    id: idOf(t.tid ?? t.Tid),
-                    rawId: t.tid ?? t.Tid,
-                    name: t.tname ?? t.Tname ?? t.name ?? 'Unnamed teacher',
-                }))
-                .filter((t) => t.id !== null);
+            const rawTeachers = toList(teacherRes);
+            const teacherList = [];
+            for (let i = 0; i < rawTeachers.length; i += 1) {
+                const t = rawTeachers[i];
+                const rawId = firstDefined([t.tid, t.Tid], undefined);
+                const id = idOf(rawId);
+                if (id !== null) {
+                    teacherList.push({
+                        id: id,
+                        rawId: rawId,
+                        name: firstDefined([t.tname, t.Tname, t.name], 'Unnamed teacher'),
+                    });
+                }
+            }
             setTeachers(teacherList);
 
             const classRes = await getAllClasses();
-            const classList = toList(classRes)
-                .map((c) => {
-                    const baseName = c.cname ?? c.Cname ?? c.name ?? 'Unnamed class';
-                    const section = String(c.section ?? c.Section ?? '').trim();
-                    return {
-                        id: idOf(c.cid ?? c.Cid),
-                        rawId: c.cid ?? c.Cid,
-                        classId: c.classId ?? c.ClassId ?? c.cid ?? c.Cid,
-                        name: section ? `${baseName} (${section})` : baseName,
-                        section,
-                        teacherId: idOf(c.tid ?? c.Tid ?? c.classTeacherId ?? c.teacherId),
-                    };
-                })
-                .filter((c) => c.id !== null);
+            const rawClasses = toList(classRes);
+            const classList = [];
+            for (let i = 0; i < rawClasses.length; i += 1) {
+                const c = rawClasses[i];
+                const rawId = firstDefined([c.cid, c.Cid], undefined);
+                const id = idOf(rawId);
+                if (id !== null) {
+                    const baseName = firstDefined([c.cname, c.Cname, c.name], 'Unnamed class');
+                    const section = String(firstDefined([c.section, c.Section], '')).trim();
+                    let displayName = baseName;
+                    if (section) {
+                        displayName = `${baseName} (${section})`;
+                    }
+                    classList.push({
+                        id: id,
+                        rawId: rawId,
+                        classId: firstDefined([c.classId, c.ClassId, c.cid, c.Cid], undefined),
+                        name: displayName,
+                        section: section,
+                        teacherId: idOf(
+                            firstDefined([c.tid, c.Tid, c.classTeacherId, c.teacherId], undefined)
+                        ),
+                    });
+                }
+            }
             setClasses(classList);
             setPending({});
         } catch (err) {
@@ -87,58 +128,86 @@ export default function ManageClassesScreen({ navigation }) {
         load();
     }, [load]);
 
-    const teacherName = useCallback(
-        (id) => teachers.find((t) => t.id === id)?.name ?? null,
-        [teachers]
-    );
+    // ─── Lookup & dropdown options ────────────────────────────────────────────
+    function getTeacherName(id) {
+        const match = teachers.find((t) => t.id === id);
+        if (match) {
+            return match.name;
+        }
+        return null;
+    }
 
-    const dropdownData = useMemo(
-        () => teachers.map((t) => ({ label: t.name, value: t.id })),
-        [teachers]
-    );
+    const dropdownData = [];
+    for (let i = 0; i < teachers.length; i += 1) {
+        dropdownData.push({ label: teachers[i].name, value: teachers[i].id });
+    }
 
-    const changeTeacher = (classId, teacherId) => {
-        const original = classes.find((c) => c.id === classId)?.teacherId ?? null;
+    // ─── Button & save handlers ───────────────────────────────────────────────
+    function handleGoBack() {
+        navigation.goBack();
+    }
+
+    function handleRefresh() {
+        load(true);
+    }
+
+    function changeTeacher(classId, teacherId) {
+        const cls = classes.find((c) => c.id === classId);
+        const original = cls ? firstDefined([cls.teacherId], null) : null;
         setPending((current) => {
             const next = { ...current };
-            if (teacherId === original) delete next[classId]; // back to original = no change
-            else next[classId] = teacherId;
+            if (teacherId === original) {
+                delete next[classId]; // back to original = no change
+            } else {
+                next[classId] = teacherId;
+            }
             return next;
         });
-    };
+    }
 
-    const resetClass = (classId) => {
+    function resetClass(classId) {
         setPending((current) => {
             const next = { ...current };
             delete next[classId];
             return next;
         });
-    };
+    }
 
-    const changedCount = Object.keys(pending).length;
+    const changedEntries = Object.entries(pending);
+    const changedCount = changedEntries.length;
 
-    // STEP 3: submit only the classes that changed
-    const submit = () => {
+    // Submit only the classes that changed
+    function submit() {
         if (changedCount === 0) return;
 
-        const lines = Object.entries(pending).map(([classId, teacherId]) => {
+        const lines = [];
+        for (let i = 0; i < changedEntries.length; i += 1) {
+            const classId = changedEntries[i][0];
+            const teacherId = changedEntries[i][1];
             const cls = classes.find((c) => c.id === classId);
-            return `• ${cls?.name}: ${teacherName(teacherId)}`;
-        });
+            lines.push(`• ${cls?.name}: ${getTeacherName(teacherId)}`);
+        }
 
         Alert.alert('Save class teachers?', lines.join('\n'), [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Save', onPress: doSave },
         ]);
-    };
+    }
 
-    const doSave = async () => {
+    async function doSave() {
         setSaving(true);
         try {
-            const payload = Object.entries(pending).map(([classId, teacherId]) => ({
-                cid: classes.find((c) => c.id === classId)?.rawId,
-                tid: teachers.find((t) => t.id === teacherId)?.rawId,
-            }));
+            const payload = [];
+            for (let i = 0; i < changedEntries.length; i += 1) {
+                const classId = changedEntries[i][0];
+                const teacherId = changedEntries[i][1];
+                const cls = classes.find((c) => c.id === classId);
+                const teacher = teachers.find((t) => t.id === teacherId);
+                payload.push({
+                    cid: cls?.rawId,
+                    tid: teacher?.rawId,
+                });
+            }
 
             await updateClassTeachers(payload);
 
@@ -150,13 +219,29 @@ export default function ManageClassesScreen({ navigation }) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const renderItem = ({ item }) => {
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function getHeaderSubtitle() {
+        if (changedCount > 0) {
+            const suffix = changedCount > 1 ? 's' : '';
+            return `${changedCount} unsaved change${suffix}`;
+        }
+        return 'Change the class teacher of any class';
+    }
+
+    function getSaveButtonText() {
+        if (changedCount > 0) {
+            return `Save changes (${changedCount})`;
+        }
+        return 'No changes to save';
+    }
+
+    function renderItem({ item }) {
         const newTeacherId = pending[item.id];
         const changed = newTeacherId !== undefined;
         const shownTeacherId = changed ? newTeacherId : item.teacherId;
-        const currentName = teacherName(item.teacherId);
+        const currentName = getTeacherName(item.teacherId);
 
         return (
             <View style={[styles.card, changed && styles.cardChanged]}>
@@ -167,7 +252,7 @@ export default function ManageClassesScreen({ navigation }) {
                     <View style={styles.cardCopy}>
                         <Text style={styles.className}>{item.name}</Text>
                         <Text style={styles.currentTeacher}>
-                            Current teacher: {currentName ?? 'Not assigned'}
+                            Current teacher: {firstDefined([currentName], 'Not assigned')}
                         </Text>
                     </View>
                     {changed ? (
@@ -192,21 +277,24 @@ export default function ManageClassesScreen({ navigation }) {
 
                 {changed ? (
                     <Text style={styles.changedNote}>
-                        Will change to {teacherName(newTeacherId)}
+                        Will change to {getTeacherName(newTeacherId)}
                     </Text>
                 ) : null}
             </View>
         );
-    };
+    }
+
+    const disableSave = saving || changedCount === 0;
 
     return (
         <SafeAreaView style={styles.safe}>
             <StatusBar barStyle="dark-content" backgroundColor={WHITE} />
 
+            {/* Header */}
             <View style={styles.header}>
                 <TouchableOpacity
                     accessibilityLabel="Go back"
-                    onPress={() => navigation.goBack()}
+                    onPress={handleGoBack}
                     style={styles.backButton}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
@@ -214,14 +302,11 @@ export default function ManageClassesScreen({ navigation }) {
                 </TouchableOpacity>
                 <View style={styles.headerCopy}>
                     <Text style={styles.headerTitle}>Manage classes</Text>
-                    <Text style={styles.headerSubtitle}>
-                        {changedCount > 0
-                            ? `${changedCount} unsaved change${changedCount > 1 ? 's' : ''}`
-                            : 'Change the class teacher of any class'}
-                    </Text>
+                    <Text style={styles.headerSubtitle}>{getHeaderSubtitle()}</Text>
                 </View>
             </View>
 
+            {/* Class list */}
             {loading ? (
                 <View style={styles.center}>
                     <ActivityIndicator size="large" color={BLUE} />
@@ -238,7 +323,7 @@ export default function ManageClassesScreen({ navigation }) {
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
-                            onRefresh={() => load(true)}
+                            onRefresh={handleRefresh}
                             colors={[BLUE]}
                         />
                     }
@@ -256,24 +341,22 @@ export default function ManageClassesScreen({ navigation }) {
                 />
             )}
 
-            {/* SUBMIT BAR */}
+            {/* Submit bar */}
             {!loading && classes.length > 0 ? (
                 <View style={styles.footer}>
                     <TouchableOpacity
                         onPress={submit}
-                        disabled={saving || changedCount === 0}
+                        disabled={disableSave}
                         activeOpacity={0.85}
                         style={[
                             styles.submitButton,
-                            (saving || changedCount === 0) && styles.submitButtonDisabled,
+                            disableSave && styles.submitButtonDisabled,
                         ]}
                     >
                         {saving ? (
                             <ActivityIndicator color={WHITE} />
                         ) : (
-                            <Text style={styles.submitText}>
-                                {changedCount > 0 ? `Save changes (${changedCount})` : 'No changes to save'}
-                            </Text>
+                            <Text style={styles.submitText}>{getSaveButtonText()}</Text>
                         )}
                     </TouchableOpacity>
                 </View>

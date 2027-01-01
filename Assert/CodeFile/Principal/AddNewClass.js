@@ -31,17 +31,39 @@ import {
     toList,
 } from './principalHelpers';
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 const SECTION_PATTERN = /^[a-zA-Z0-9]{1,10}$/;
 
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
+function keepModalOpen() {
+    return true;
+}
+
 export default function AddClassScreen({ navigation, route }) {
+    const params = route && route.params ? route.params : {};
+    const principalParam = params.principal ? params.principal : {};
     const schoolId = Number(
-        route?.params?.schoolId ??
-            route?.params?.school_id ??
-            route?.params?.principal?.schoolId ??
-            route?.params?.pid ??
+        firstDefined(
+            [
+                params.schoolId,
+                params.school_id,
+                principalParam.schoolId,
+                params.pid,
+            ],
             1
+        )
     );
 
+    // ─── State variables ──────────────────────────────────────────────────────
     const [mode, setMode] = useState('class'); // 'class' | 'section'
     const [classes, setClasses] = useState([]);
     const [sections, setSections] = useState([]);
@@ -61,32 +83,47 @@ export default function AddClassScreen({ navigation, route }) {
     const [editModal, setEditModal] = useState(null); // { type: 'class'|'section', item, value }
     const [updating, setUpdating] = useState(false);
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadData = useCallback(async () => {
         setLoadingList(true);
         try {
-            const [clsRes, secRes] = await Promise.all([
+            const results = await Promise.all([
                 getBaseClasses(),
                 getClassSections(),
             ]);
+            const clsRes = results[0];
+            const secRes = results[1];
 
-            const classList = sortClasses(
-                toList(clsRes)
-                    .map((c) => ({
-                        cid: Number(c?.cid ?? c?.Cid ?? 0),
-                        cname: String(c?.cname ?? c?.Cname ?? '').trim(),
-                        schoolId: c?.schoolId ?? c?.SchoolId ?? null,
-                    }))
-                    .filter((c) => c.cid > 0)
-            );
+            const rawClasses = toList(clsRes);
+            const normalizedClasses = [];
+            for (let i = 0; i < rawClasses.length; i += 1) {
+                const c = rawClasses[i];
+                const cid = Number(firstDefined([c?.cid, c?.Cid], 0));
+                if (cid > 0) {
+                    normalizedClasses.push({
+                        cid: cid,
+                        cname: String(firstDefined([c?.cname, c?.Cname], '')).trim(),
+                        schoolId: firstDefined([c?.schoolId, c?.SchoolId], null),
+                    });
+                }
+            }
+            const classList = sortClasses(normalizedClasses);
 
-            const secList = toList(secRes)
-                .map((s) => ({
-                    csid: Number(s?.csid ?? s?.Csid ?? 0),
-                    cid: Number(s?.cid ?? s?.Cid ?? 0),
-                    cname: String(s?.cname ?? s?.Cname ?? '').trim(),
-                    section: String(s?.section ?? s?.Section ?? '').trim(),
-                }))
-                .filter((s) => s.csid > 0);
+            const rawSections = toList(secRes);
+            const secList = [];
+            for (let i = 0; i < rawSections.length; i += 1) {
+                const s = rawSections[i];
+                const csid = Number(firstDefined([s?.csid, s?.Csid], 0));
+                if (csid > 0) {
+                    secList.push({
+                        csid: csid,
+                        cid: Number(firstDefined([s?.cid, s?.Cid], 0)),
+                        cname: String(firstDefined([s?.cname, s?.Cname], '')).trim(),
+                        section: String(firstDefined([s?.section, s?.Section], '')).trim(),
+                    });
+                }
+            }
 
             setClasses(classList);
             setSections(secList);
@@ -101,7 +138,50 @@ export default function AddClassScreen({ navigation, route }) {
         loadData();
     }, [loadData]);
 
-    const handleAddClass = async () => {
+    // ─── Button & form handlers ───────────────────────────────────────────────
+    function handleGoBack() {
+        navigation?.goBack?.();
+    }
+
+    function handleSwitchToClassTab() {
+        setMode('class');
+    }
+
+    function handleSwitchToSectionTab() {
+        setMode('section');
+    }
+
+    function handleOpenClassPicker() {
+        setPickerVisible(true);
+    }
+
+    function handleCloseClassPicker() {
+        setPickerVisible(false);
+    }
+
+    function handleSelectClass(item) {
+        setSelectedClass(item);
+        setPickerVisible(false);
+    }
+
+    function handleCloseEditModal() {
+        setEditModal(null);
+    }
+
+    function handleEditValueChange(text) {
+        setEditModal((prev) => {
+            if (!prev) {
+                return null;
+            }
+            return { ...prev, value: text };
+        });
+    }
+
+    function handleOpenEditClass(cls) {
+        setEditModal({ type: 'class', item: cls, value: cls.cname });
+    }
+
+    async function handleAddClass() {
         const trimmedName = className.trim();
         const trimmedSection = initialSection.trim().toUpperCase();
 
@@ -124,20 +204,20 @@ export default function AddClassScreen({ navigation, route }) {
             setClassName('');
             setInitialSection('');
             await loadData();
-            Alert.alert(
-                'Success',
-                trimmedSection
-                    ? `${trimmedName} (${trimmedSection}) added successfully.`
-                    : `Class "${trimmedName}" added successfully.`
-            );
+
+            let successMessage = `Class "${trimmedName}" added successfully.`;
+            if (trimmedSection) {
+                successMessage = `${trimmedName} (${trimmedSection}) added successfully.`;
+            }
+            Alert.alert('Success', successMessage);
         } catch (error) {
             Alert.alert('Failed to Add Class', extractApiError(error, 'Please try again.'));
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleAddSection = async () => {
+    async function handleAddSection() {
         if (!selectedClass) {
             Alert.alert('Select Class', 'Please choose a class first.');
             return;
@@ -163,9 +243,9 @@ export default function AddClassScreen({ navigation, route }) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleSaveEdit = async () => {
+    async function handleSaveEdit() {
         if (!editModal) return;
         const val = editModal.value.trim();
 
@@ -178,7 +258,7 @@ export default function AddClassScreen({ navigation, route }) {
                 setUpdating(true);
                 await updateBaseClass(editModal.item.cid, {
                     cname: val,
-                    schoolId: editModal.item.schoolId ?? schoolId,
+                    schoolId: firstDefined([editModal.item.schoolId], schoolId),
                 });
                 setEditModal(null);
                 await loadData();
@@ -206,9 +286,9 @@ export default function AddClassScreen({ navigation, route }) {
                 setUpdating(false);
             }
         }
-    };
+    }
 
-    const confirmDeleteClass = (cls) => {
+    function confirmDeleteClass(cls) {
         Alert.alert(
             'Delete Class',
             `Delete "${cls.cname}"? Classes with linked students or records cannot be deleted.`,
@@ -236,9 +316,9 @@ export default function AddClassScreen({ navigation, route }) {
                 },
             ]
         );
-    };
+    }
 
-    const confirmDeleteSection = (sec) => {
+    function confirmDeleteSection(sec) {
         Alert.alert(
             'Delete Section',
             `Remove Section ${sec.section} from ${sec.cname}?`,
@@ -265,9 +345,9 @@ export default function AddClassScreen({ navigation, route }) {
                 },
             ]
         );
-    };
+    }
 
-    const handleSectionPress = (sec) => {
+    function handleSectionPress(sec) {
         Alert.alert(
             `${sec.cname} — Section ${sec.section}`,
             'Choose an action for this section:',
@@ -284,14 +364,87 @@ export default function AddClassScreen({ navigation, route }) {
                 },
             ]
         );
-    };
+    }
+
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function renderClassList() {
+        if (loadingList) {
+            return <ActivityIndicator color={PRINCIPAL_COLORS.blue} style={styles.loader} />;
+        }
+
+        if (classes.length === 0) {
+            return <Text style={styles.emptyText}>No classes found yet.</Text>;
+        }
+
+        return classes.map((cls) => {
+            const clsSections = [];
+            for (let i = 0; i < sections.length; i += 1) {
+                if (sections[i].cid === cls.cid) {
+                    clsSections.push(sections[i]);
+                }
+            }
+
+            const sectionWord = clsSections.length === 1 ? 'section' : 'sections';
+
+            return (
+                <View key={String(cls.cid)} style={styles.classCard}>
+                    <View style={styles.classCardHeader}>
+                        <View style={styles.classInfo}>
+                            <Text style={styles.classCardName}>{cls.cname}</Text>
+                            <Text style={styles.classCardCount}>
+                                {clsSections.length} {sectionWord}
+                            </Text>
+                        </View>
+                        <View style={styles.cardActions}>
+                            <TouchableOpacity
+                                style={styles.editBtn}
+                                onPress={() => handleOpenEditClass(cls)}
+                            >
+                                <Text style={styles.editBtnText}>Edit</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.deleteBtn}
+                                onPress={() => confirmDeleteClass(cls)}
+                            >
+                                <Text style={styles.deleteBtnText}>Delete</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+
+                    {clsSections.length === 0 ? (
+                        <Text style={styles.noSecText}>No sections added yet.</Text>
+                    ) : (
+                        <View style={styles.secChipRow}>
+                            {clsSections.map((sec) => (
+                                <TouchableOpacity
+                                    key={String(sec.csid)}
+                                    style={styles.secChip}
+                                    onPress={() => handleSectionPress(sec)}
+                                    activeOpacity={0.75}
+                                >
+                                    <Text style={styles.secChipText}>Section {sec.section}</Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                    )}
+                </View>
+            );
+        });
+    }
+
+    const isEditingClass = editModal?.type === 'class';
+    const editModalTitle = isEditingClass ? 'Edit Class Name' : 'Edit Section';
+    const editModalPlaceholder = isEditingClass ? 'Class name' : 'e.g. A, B';
+    const editModalAutoCapitalize = isEditingClass ? 'words' : 'characters';
+    const editModalMaxLength = isEditingClass ? 60 : 10;
 
     return (
         <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
             <StatusBar barStyle="dark-content" backgroundColor={PRINCIPAL_COLORS.white} />
 
+            {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack?.()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backArrow}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Classes & Sections</Text>
@@ -303,10 +456,11 @@ export default function AddClassScreen({ navigation, route }) {
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
             >
+                {/* Mode Tabs */}
                 <View style={styles.tabRow}>
                     <TouchableOpacity
                         style={[styles.tabBtn, mode === 'class' && styles.tabBtnActive]}
-                        onPress={() => setMode('class')}
+                        onPress={handleSwitchToClassTab}
                     >
                         <Text style={[styles.tabText, mode === 'class' && styles.tabTextActive]}>
                             + Add Class
@@ -314,7 +468,7 @@ export default function AddClassScreen({ navigation, route }) {
                     </TouchableOpacity>
                     <TouchableOpacity
                         style={[styles.tabBtn, mode === 'section' && styles.tabBtnActive]}
-                        onPress={() => setMode('section')}
+                        onPress={handleSwitchToSectionTab}
                     >
                         <Text style={[styles.tabText, mode === 'section' && styles.tabTextActive]}>
                             + Add Section
@@ -322,6 +476,7 @@ export default function AddClassScreen({ navigation, route }) {
                     </TouchableOpacity>
                 </View>
 
+                {/* Form Area */}
                 {mode === 'class' ? (
                     <View style={styles.formCard}>
                         <Text style={styles.label}>Class Name</Text>
@@ -362,7 +517,7 @@ export default function AddClassScreen({ navigation, route }) {
                         <Text style={styles.label}>Select Class</Text>
                         <TouchableOpacity
                             style={styles.dropdown}
-                            onPress={() => setPickerVisible(true)}
+                            onPress={handleOpenClassPicker}
                         >
                             <Text style={selectedClass ? styles.dropdownText : styles.dropdownPlaceholder}>
                                 {selectedClass ? selectedClass.cname : 'Choose an existing class'}
@@ -395,65 +550,13 @@ export default function AddClassScreen({ navigation, route }) {
                     </View>
                 )}
 
+                {/* Existing Classes & Sections List */}
                 <Text style={styles.listHeading}>
                     Existing Classes & Sections ({classes.length})
                 </Text>
                 <Text style={styles.listHint}>Tap any section chip to edit or delete it.</Text>
 
-                {loadingList ? (
-                    <ActivityIndicator color={PRINCIPAL_COLORS.blue} style={styles.loader} />
-                ) : classes.length === 0 ? (
-                    <Text style={styles.emptyText}>No classes found yet.</Text>
-                ) : (
-                    classes.map((cls) => {
-                        const clsSections = sections.filter((s) => s.cid === cls.cid);
-                        return (
-                            <View key={String(cls.cid)} style={styles.classCard}>
-                                <View style={styles.classCardHeader}>
-                                    <View style={styles.classInfo}>
-                                        <Text style={styles.classCardName}>{cls.cname}</Text>
-                                        <Text style={styles.classCardCount}>
-                                            {clsSections.length} {clsSections.length === 1 ? 'section' : 'sections'}
-                                        </Text>
-                                    </View>
-                                    <View style={styles.cardActions}>
-                                        <TouchableOpacity
-                                            style={styles.editBtn}
-                                            onPress={() =>
-                                                setEditModal({ type: 'class', item: cls, value: cls.cname })
-                                            }
-                                        >
-                                            <Text style={styles.editBtnText}>Edit</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.deleteBtn}
-                                            onPress={() => confirmDeleteClass(cls)}
-                                        >
-                                            <Text style={styles.deleteBtnText}>Delete</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-
-                                {clsSections.length === 0 ? (
-                                    <Text style={styles.noSecText}>No sections added yet.</Text>
-                                ) : (
-                                    <View style={styles.secChipRow}>
-                                        {clsSections.map((sec) => (
-                                            <TouchableOpacity
-                                                key={String(sec.csid)}
-                                                style={styles.secChip}
-                                                onPress={() => handleSectionPress(sec)}
-                                                activeOpacity={0.75}
-                                            >
-                                                <Text style={styles.secChipText}>Section {sec.section}</Text>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </View>
-                                )}
-                            </View>
-                        );
-                    })
-                )}
+                {renderClassList()}
             </ScrollView>
 
             <PickerModal
@@ -463,11 +566,8 @@ export default function AddClassScreen({ navigation, route }) {
                 keyExtractor={(item) => String(item.cid)}
                 getLabel={(item) => item.cname}
                 emptyText="No classes found."
-                onSelect={(item) => {
-                    setSelectedClass(item);
-                    setPickerVisible(false);
-                }}
-                onClose={() => setPickerVisible(false)}
+                onSelect={handleSelectClass}
+                onClose={handleCloseClassPicker}
             />
 
             {/* Edit Class / Section Modal */}
@@ -475,32 +575,28 @@ export default function AddClassScreen({ navigation, route }) {
                 visible={editModal !== null}
                 transparent
                 animationType="fade"
-                onRequestClose={() => setEditModal(null)}
+                onRequestClose={handleCloseEditModal}
             >
                 <TouchableOpacity
                     style={styles.modalBackdrop}
                     activeOpacity={1}
-                    onPress={() => setEditModal(null)}
+                    onPress={handleCloseEditModal}
                 >
-                    <View style={styles.modalBox} onStartShouldSetResponder={() => true}>
-                        <Text style={styles.modalTitle}>
-                            {editModal?.type === 'class' ? 'Edit Class Name' : 'Edit Section'}
-                        </Text>
+                    <View style={styles.modalBox} onStartShouldSetResponder={keepModalOpen}>
+                        <Text style={styles.modalTitle}>{editModalTitle}</Text>
                         <TextInput
                             style={styles.input}
-                            value={editModal?.value ?? ''}
-                            onChangeText={(text) =>
-                                setEditModal((prev) => (prev ? { ...prev, value: text } : null))
-                            }
-                            placeholder={editModal?.type === 'class' ? 'Class name' : 'e.g. A, B'}
+                            value={firstDefined([editModal?.value], '')}
+                            onChangeText={handleEditValueChange}
+                            placeholder={editModalPlaceholder}
                             placeholderTextColor={PRINCIPAL_COLORS.textLight}
-                            autoCapitalize={editModal?.type === 'class' ? 'words' : 'characters'}
-                            maxLength={editModal?.type === 'class' ? 60 : 10}
+                            autoCapitalize={editModalAutoCapitalize}
+                            maxLength={editModalMaxLength}
                         />
                         <View style={styles.modalActions}>
                             <TouchableOpacity
                                 style={styles.modalCancelBtn}
-                                onPress={() => setEditModal(null)}
+                                onPress={handleCloseEditModal}
                             >
                                 <Text style={styles.modalCancelText}>Cancel</Text>
                             </TouchableOpacity>

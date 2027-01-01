@@ -14,30 +14,45 @@ import { useFocusEffect } from '@react-navigation/native';
 import { getPrincipalComplaints } from '../../services/api';
 import StudentAvatar from '../StudentAvatar';
 
+// ─── Constants & helpers ──────────────────────────────────────────────────────
 const FILTER_TABS = ['All', 'Pending', 'Resolved'];
 
-const getField = (obj, ...keys) => {
-    for (const k of keys) {
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
+function getField(obj, ...keys) {
+    for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i];
         if (obj?.[k] !== undefined && obj?.[k] !== null && obj?.[k] !== '') {
             return obj[k];
         }
     }
     return '';
-};
+}
 
-const formatDate = (raw) => {
+function formatDate(raw) {
     if (!raw) return '—';
     const d = new Date(raw);
     if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-};
+}
 
 export default function PrincipalComplaintsScreen({ navigation }) {
+    // ─── State variables ──────────────────────────────────────────────────────
     const [complaints, setComplaints] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [activeTab, setActiveTab] = useState('All');
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used inside useFocusEffect below.
     const fetchComplaints = useCallback(async (showLoader = true) => {
         try {
             if (showLoader) setLoading(true);
@@ -52,18 +67,39 @@ export default function PrincipalComplaintsScreen({ navigation }) {
         }
     }, [activeTab]);
 
+    // React Navigation requires useCallback inside useFocusEffect so it only runs when focused.
     useFocusEffect(
         useCallback(() => {
             fetchComplaints();
         }, [fetchComplaints])
     );
 
-    const onRefresh = () => {
+    // ─── Button handlers ──────────────────────────────────────────────────────
+    function handleGoBack() {
+        navigation?.goBack();
+    }
+
+    function onRefresh() {
         setRefreshing(true);
         fetchComplaints(false);
-    };
+    }
 
-    const renderItem = ({ item }) => {
+    function handleOpenComplaint(item) {
+        navigation.navigate('complaintdetail', {
+            complaint: item,
+            role: 'principal',
+        });
+    }
+
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function getEmptySubtitle() {
+        if (activeTab === 'All') {
+            return 'There are currently no complaints sent to the Principal.';
+        }
+        return `No ${activeTab.toLowerCase()} complaints.`;
+    }
+
+    function renderItem({ item }) {
         const cid = getField(item, 'cid', 'Cid');
         const status = String(getField(item, 'status', 'Status') || 'Pending');
         const isResolved = status.toLowerCase() === 'resolved';
@@ -76,18 +112,17 @@ export default function PrincipalComplaintsScreen({ navigation }) {
         const section = getField(item, 'section', 'Section');
         const aboutTeacher = getField(item, 'aboutTeacherName', 'AboutTeacherName');
         const cdate = formatDate(getField(item, 'cdate', 'Cdate'));
-        const classLabel = [className, section].filter(Boolean).join(' - ') || '—';
+
+        const classParts = [];
+        if (className) classParts.push(className);
+        if (section) classParts.push(section);
+        const classLabel = classParts.join(' - ') || '—';
 
         return (
             <TouchableOpacity
                 style={styles.card}
                 activeOpacity={0.85}
-                onPress={() =>
-                    navigation.navigate('complaintdetail', {
-                        complaint: item,
-                        role: 'principal',
-                    })
-                }
+                onPress={() => handleOpenComplaint(item)}
             >
                 <View style={styles.cardHeader}>
                     <Text style={styles.cardTitle} numberOfLines={1}>{category}</Text>
@@ -126,20 +161,22 @@ export default function PrincipalComplaintsScreen({ navigation }) {
                 </View>
             </TouchableOpacity>
         );
-    };
+    }
 
     return (
         <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
             <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
+            {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.back}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Complaints</Text>
                 <View style={styles.spacer} />
             </View>
 
+            {/* Filter tabs */}
             <View style={styles.tabs}>
                 {FILTER_TABS.map((tab) => {
                     const active = activeTab === tab;
@@ -155,6 +192,7 @@ export default function PrincipalComplaintsScreen({ navigation }) {
                 })}
             </View>
 
+            {/* Complaint list */}
             {loading ? (
                 <View style={styles.loader}>
                     <ActivityIndicator size="large" color="#1976D2" />
@@ -163,7 +201,7 @@ export default function PrincipalComplaintsScreen({ navigation }) {
             ) : (
                 <FlatList
                     data={complaints}
-                    keyExtractor={(item, idx) => String(item.cid ?? item.Cid ?? idx)}
+                    keyExtractor={(item, idx) => String(firstDefined([item.cid, item.Cid], idx))}
                     renderItem={renderItem}
                     contentContainerStyle={styles.list}
                     refreshControl={
@@ -172,11 +210,7 @@ export default function PrincipalComplaintsScreen({ navigation }) {
                     ListEmptyComponent={
                         <View style={styles.loader}>
                             <Text style={styles.emptyTitle}>No complaints found</Text>
-                            <Text style={styles.loadingText}>
-                                {activeTab === 'All'
-                                    ? 'There are currently no complaints sent to the Principal.'
-                                    : `No ${activeTab.toLowerCase()} complaints.`}
-                            </Text>
+                            <Text style={styles.loadingText}>{getEmptySubtitle()}</Text>
                         </View>
                     }
                 />

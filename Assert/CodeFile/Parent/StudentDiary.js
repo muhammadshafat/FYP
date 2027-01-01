@@ -18,11 +18,21 @@ import StudentAvatar from '../StudentAvatar';
 
 const audioPlayer = Sound;
 
+// Helper: returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
 const getVoicePath = (item) =>
     item?.voiceNote || item?.VoiceNote || item?.voiceUrl || item?.VoiceUrl || null;
 
 const getVoiceDurationSeconds = (item) => {
-    const raw = item?.voiceDuration ?? item?.VoiceDuration;
+    const raw = firstDefined([item?.voiceDuration, item?.VoiceDuration], undefined);
     const num = Number(raw);
     if (!Number.isFinite(num) || num <= 0) return 0;
     return num >= 1000 ? Math.max(1, Math.round(num / 1000)) : Math.round(num);
@@ -55,8 +65,8 @@ export default function StudentDiaryScreen({ navigation, route }) {
     const child = route?.params?.child;
     const parent = route?.params?.parent || {};
     const sid = child?.sid;
-    const parentId = String(parent?.pid ?? child?.pid ?? '').trim();
-    const parentName = parent?.pname ?? parent?.name ?? 'Parent';
+    const parentId = String(firstDefined([parent?.pid, child?.pid], '')).trim();
+    const parentName = firstDefined([parent?.pname, parent?.name], 'Parent');
     const viewerRole = String(route?.params?.viewerRole || 'parent').toLowerCase();
     const isTutorView = viewerRole === 'tutor';
     const tutorId = Number(route?.params?.tutorId || 0);
@@ -86,7 +96,9 @@ export default function StudentDiaryScreen({ navigation, route }) {
     const [isPlaying, setIsPlaying] = useState(false);
     const [playPosition, setPlayPosition] = useState(0);
     const [playDuration, setPlayDuration] = useState(0);
+    // useRef tracks whether the audio player has started without causing re-renders
     const startedRef = useRef(false);
+    // useRef tracks whether this screen is still mounted before updating state
     const mountedRef = useRef(true);
 
     const stopPlayback = async () => {
@@ -127,7 +139,7 @@ export default function StudentDiaryScreen({ navigation, route }) {
         const voiceUrl = getVoiceUrl(getVoicePath(item));
         if (!voiceUrl) return;
 
-        const diaryId = item.did ?? item.Did;
+        const diaryId = firstDefined([item.did, item.Did], undefined);
         try {
             if (playingDid === diaryId && startedRef.current) {
                 if (isPlaying) {
@@ -192,26 +204,26 @@ export default function StudentDiaryScreen({ navigation, route }) {
             if (isTutorView && tutorId > 0) {
                 const res = await getStudentDiarybyTutor(tutorId);
                 const rows = Array.isArray(res?.data) ? res.data : [];
-                const norm = (v) => String(v ?? '').toLowerCase().replace(/\s+/g, '');
+                const norm = (v) => String(firstDefined([v], '')).toLowerCase().replace(/\s+/g, '');
                 const wantedCat = norm(category);
                 const filtered = rows
                     .filter((e) => {
-                        const eSid = Number(e.Sid ?? e.sid ?? 0);
-                        const eCat = norm(e.Category ?? e.category);
+                        const eSid = Number(firstDefined([e.Sid, e.sid], 0));
+                        const eCat = norm(firstDefined([e.Category, e.category], ''));
                         return eSid === Number(sid) && eCat === wantedCat;
                     })
                     .map((e) => ({
-                        did: e.Did ?? e.did,
-                        ddate: e.DDate ?? e.ddate,
-                        description: e.Description ?? e.description,
-                        category: e.Category ?? e.category,
-                        noteType: e.NoteType ?? e.noteType,
-                        subjectId: e.SubjectId ?? e.subjectId,
-                        sname: e.SubjectName ?? e.subjectName ?? 'Subject',
-                        tname: e.TeacherName ?? e.teacherName ?? 'Unknown',
-                        VoiceNote: e.VoiceNote ?? e.voiceNote,
-                        VoiceDuration: e.VoiceDuration ?? e.voiceDuration,
-                        remarkCount: Number(e.RemarkCount ?? e.remarkCount ?? 0),
+                        did: firstDefined([e.Did, e.did], undefined),
+                        ddate: firstDefined([e.DDate, e.ddate], undefined),
+                        description: firstDefined([e.Description, e.description], undefined),
+                        category: firstDefined([e.Category, e.category], undefined),
+                        noteType: firstDefined([e.NoteType, e.noteType], undefined),
+                        subjectId: firstDefined([e.SubjectId, e.subjectId], undefined),
+                        sname: firstDefined([e.SubjectName, e.subjectName], 'Subject'),
+                        tname: firstDefined([e.TeacherName, e.teacherName], 'Unknown'),
+                        VoiceNote: firstDefined([e.VoiceNote, e.voiceNote], undefined),
+                        VoiceDuration: firstDefined([e.VoiceDuration, e.voiceDuration], undefined),
+                        remarkCount: Number(firstDefined([e.RemarkCount, e.remarkCount], 0)),
                     }));
                 setDiaryData(filtered);
                 return;
@@ -312,14 +324,15 @@ export default function StudentDiaryScreen({ navigation, route }) {
     const renderVoiceNote = (item, extraStyle) => {
         if (!getVoicePath(item)) return null;
 
-        const diaryId = item.did ?? item.Did;
+        const diaryId = firstDefined([item.did, item.Did], undefined);
         const active = playingDid === diaryId;
         const savedSecs = getVoiceDurationSeconds(item);
-        const timeText = active && playDuration > 0
-            ? `${formatVoiceTime(playPosition)} / ${formatVoiceTime(playDuration)}`
-            : savedSecs > 0
-                ? formatVoiceTime(savedSecs * 1000)
-                : '';
+        let timeText = '';
+        if (active && playDuration > 0) {
+            timeText = `${formatVoiceTime(playPosition)} / ${formatVoiceTime(playDuration)}`;
+        } else if (savedSecs > 0) {
+            timeText = formatVoiceTime(savedSecs * 1000);
+        }
 
         return (
             <View style={[styles.voiceNoteRow, extraStyle]}>
@@ -382,13 +395,26 @@ export default function StudentDiaryScreen({ navigation, route }) {
         // ======================================
         // NOTE
         // ======================================
-        const noteType = String(item.noteType ?? item.NoteType ?? 'general').toLowerCase();
+        const noteType = String(firstDefined([item.noteType, item.NoteType], 'general')).toLowerCase();
         const isSubjectNote = noteType === 'subject';
-        const remarkCount = Number(item.remarkCount ?? item.RemarkCount ?? 0);
-        const noteStatus = String(item.noteStatus ?? item.NoteStatus ?? 'Pending');
-        const resendCount = Number(item.resendCount ?? item.ResendCount ?? 0);
+        const remarkCount = Number(firstDefined([item.remarkCount, item.RemarkCount], 0));
+        const noteStatus = String(firstDefined([item.noteStatus, item.NoteStatus], 'Pending'));
+        const resendCount = Number(firstDefined([item.resendCount, item.ResendCount], 0));
         const isCompletedNote = noteStatus.toLowerCase() === 'completed';
         const isRepliedNote = noteStatus.toLowerCase() === 'parent replied';
+
+        let statusPillStyle = styles.noteStatusPending;
+        let statusTextStyle = styles.noteStatusTextPending;
+        let statusLabel = '⏳ Pending';
+        if (isCompletedNote) {
+            statusPillStyle = styles.noteStatusDone;
+            statusTextStyle = styles.noteStatusTextDone;
+            statusLabel = '✓ Completed';
+        } else if (isRepliedNote) {
+            statusPillStyle = styles.noteStatusReplied;
+            statusTextStyle = styles.noteStatusTextReplied;
+            statusLabel = '💬 Replied';
+        }
 
         return (
             <View style={[styles.noteCard, resendCount > 0 && !isCompletedNote && styles.resentNoteCard]}>
@@ -409,27 +435,9 @@ export default function StudentDiaryScreen({ navigation, route }) {
                     </Text>
 
                     <View style={styles.notePillsRight}>
-                        <View
-                            style={[
-                                styles.noteStatusPill,
-                                isCompletedNote
-                                    ? styles.noteStatusDone
-                                    : isRepliedNote
-                                        ? styles.noteStatusReplied
-                                        : styles.noteStatusPending,
-                            ]}
-                        >
-                            <Text
-                                style={[
-                                    styles.noteStatusText,
-                                    isCompletedNote
-                                        ? styles.noteStatusTextDone
-                                        : isRepliedNote
-                                            ? styles.noteStatusTextReplied
-                                            : styles.noteStatusTextPending,
-                                ]}
-                            >
-                                {isCompletedNote ? '✓ Completed' : isRepliedNote ? '💬 Replied' : '⏳ Pending'}
+                        <View style={[styles.noteStatusPill, statusPillStyle]}>
+                            <Text style={[styles.noteStatusText, statusTextStyle]}>
+                                {statusLabel}
                             </Text>
                         </View>
 
@@ -524,6 +532,85 @@ export default function StudentDiaryScreen({ navigation, route }) {
     };
 
     // ==========================================
+    // HEADER & LIST HELPERS
+    // ==========================================
+
+    const handleGoBack = () => {
+        navigation.goBack();
+    };
+
+    const handleRefresh = () => {
+        fetchDiary(activeTab);
+    };
+
+    const handleCloseRemarksModal = () => {
+        setSelectedNoteForRemarks(null);
+    };
+
+    const handleSelectSubjectFilter = (sub) => {
+        if (assignedSubjects.length === 1) {
+            setSelectedSubjectFilter('all');
+        } else {
+            setSelectedSubjectFilter(sub);
+        }
+    };
+
+    const handleRemarkAdded = (did) => {
+        setDiaryData((prev) =>
+            prev.map((entry) => {
+                const entryDid = firstDefined([entry.did, entry.Did], undefined);
+                if (Number(entryDid) !== Number(did)) {
+                    return entry;
+                }
+
+                const currentCount = Number(firstDefined([entry.remarkCount, entry.RemarkCount], 0));
+                const currentStatus = String(firstDefined([entry.noteStatus, entry.NoteStatus], 'Pending'));
+                let nextStatus = firstDefined([entry.noteStatus, entry.NoteStatus], undefined);
+                if (!isTutorView && currentStatus.toLowerCase() === 'pending') {
+                    nextStatus = 'Parent Replied';
+                }
+
+                return {
+                    ...entry,
+                    remarkCount: currentCount + 1,
+                    noteStatus: nextStatus,
+                };
+            })
+        );
+    };
+
+    const getDiaryKey = (item, index) => {
+        if (item.did) {
+            return String(item.did);
+        }
+        return String(index);
+    };
+
+    const renderSeparator = () => (
+        <View
+            style={{
+                height: 12,
+            }}
+        />
+    );
+
+    const childPicture = firstDefined([child?.picture, child?.Picture, child?.studentPicture], undefined);
+    let headerTitle = 'Student Diary';
+    if (isTutorView) {
+        headerTitle = child?.sname ? `${child.sname}'s Today's Diary` : "Today's Diary";
+    } else if (child?.sname) {
+        headerTitle = `${child.sname}'s Diary`;
+    }
+
+    let displayedDiaryData = diaryData;
+    if (isTutorView && selectedSubjectFilter !== 'all') {
+        displayedDiaryData = diaryData.filter((item) => {
+            const subject = String(firstDefined([item?.sname, item?.subjectName], '')).trim().toLowerCase();
+            return subject === selectedSubjectFilter.toLowerCase();
+        });
+    }
+
+    // ==========================================
     // SCREEN
     // ==========================================
 
@@ -538,7 +625,7 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
                 <TouchableOpacity
                     style={styles.backButton}
-                    onPress={() => navigation.goBack()}
+                    onPress={handleGoBack}
                 >
                     <Text style={styles.backArrow}>
                         ←
@@ -547,14 +634,12 @@ export default function StudentDiaryScreen({ navigation, route }) {
 
                 <View style={styles.headerCenter}>
                     <StudentAvatar
-                        picture={child?.picture ?? child?.Picture ?? child?.studentPicture}
+                        picture={childPicture}
                         name={child?.sname || 'Student'}
                         size={34}
                     />
                     <Text style={styles.headerTitle} numberOfLines={1}>
-                        {isTutorView
-                            ? (child?.sname ? `${child.sname}'s Today's Diary` : "Today's Diary")
-                            : (child?.sname ? `${child.sname}'s Diary` : 'Student Diary')}
+                        {headerTitle}
                     </Text>
                 </View>
 
@@ -657,11 +742,7 @@ export default function StudentDiaryScreen({ navigation, route }) {
                                     styles.tutorSubjectChip,
                                     active && styles.tutorSubjectChipActive,
                                 ]}
-                                onPress={() =>
-                                    setSelectedSubjectFilter(
-                                        assignedSubjects.length === 1 ? 'all' : sub
-                                    )
-                                }
+                                onPress={() => handleSelectSubjectFilter(sub)}
                             >
                                 <Text
                                     style={[
@@ -699,25 +780,9 @@ export default function StudentDiaryScreen({ navigation, route }) {
                 ================================== */
 
                 <FlatList
-                    data={
-                        isTutorView && selectedSubjectFilter !== 'all'
-                            ? diaryData.filter(
-                                  (item) =>
-                                      String(item?.sname ?? item?.subjectName ?? '')
-                                          .trim()
-                                          .toLowerCase() === selectedSubjectFilter.toLowerCase()
-                              )
-                            : diaryData
-                    }
+                    data={displayedDiaryData}
 
-                    keyExtractor={(item, index) => {
-
-                        if (item.did) {
-                            return String(item.did);
-                        }
-
-                        return String(index);
-                    }}
+                    keyExtractor={getDiaryKey}
 
                     renderItem={renderItem}
 
@@ -730,21 +795,13 @@ export default function StudentDiaryScreen({ navigation, route }) {
                             styles.emptyList,
                     ]}
 
-                    ItemSeparatorComponent={() => (
-                        <View
-                            style={{
-                                height: 12,
-                            }}
-                        />
-                    )}
+                    ItemSeparatorComponent={renderSeparator}
 
                     showsVerticalScrollIndicator={false}
 
                     refreshing={loading}
 
-                    onRefresh={() =>
-                        fetchDiary(activeTab)
-                    }
+                    onRefresh={handleRefresh}
                 />
 
             )}
@@ -752,28 +809,12 @@ export default function StudentDiaryScreen({ navigation, route }) {
             <NoteRemarksModal
                 visible={selectedNoteForRemarks !== null}
                 note={selectedNoteForRemarks}
-                onClose={() => setSelectedNoteForRemarks(null)}
+                onClose={handleCloseRemarksModal}
                 canAdd={isTutorView || Boolean(parentId)}
                 authorRole={isTutorView ? 'tutor' : 'parent'}
                 authorId={isTutorView ? tutorId : parentId}
                 authorName={isTutorView ? tutorName : parentName}
-                onRemarkAdded={(did) => {
-                    setDiaryData((prev) =>
-                        prev.map((entry) =>
-                            Number(entry.did ?? entry.Did) === Number(did)
-                                ? {
-                                    ...entry,
-                                    remarkCount: Number(entry.remarkCount ?? entry.RemarkCount ?? 0) + 1,
-                                    noteStatus:
-                                        !isTutorView &&
-                                        String(entry.noteStatus ?? entry.NoteStatus ?? 'Pending').toLowerCase() === 'pending'
-                                            ? 'Parent Replied'
-                                            : entry.noteStatus ?? entry.NoteStatus,
-                                }
-                                : entry
-                        )
-                    );
-                }}
+                onRemarkAdded={handleRemarkAdded}
             />
 
         </SafeAreaView>

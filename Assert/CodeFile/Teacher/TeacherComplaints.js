@@ -16,6 +16,17 @@ import StudentAvatar from '../StudentAvatar';
 
 const FILTER_TABS = ['All', 'Pending', 'Resolved'];
 
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0, false, and '' valid)
+const firstDefined = (values, fallback) => {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+};
+
 const formatDate = (raw) => {
     if (!raw) return '—';
     const d = new Date(raw);
@@ -34,13 +45,16 @@ const getField = (obj, ...keys) => {
 
 export default function TeacherComplaints({ navigation, route }) {
     const teacher = route?.params?.teacher || {};
-    const tid = Number(teacher?.tid ?? teacher?.Tid ?? route?.params?.teacherId ?? 0);
+    const tid = Number(firstDefined([teacher?.tid, teacher?.Tid, route?.params?.teacherId], 0));
 
+    // State variables
     const [activeTab, setActiveTab] = useState('All');
     const [complaints, setComplaints] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
+    // Load complaints from backend
+    // Kept in useCallback because it is used in useFocusEffect below.
     const loadComplaints = useCallback(async (showLoader = true) => {
         if (!tid) {
             setComplaints([]);
@@ -62,17 +76,36 @@ export default function TeacherComplaints({ navigation, route }) {
         }
     }, [tid, activeTab]);
 
+    // Reload when the screen gains focus
+    // Kept in useCallback because useFocusEffect requires a memoized callback.
     useFocusEffect(
         useCallback(() => {
             loadComplaints();
         }, [loadComplaints])
     );
 
+    // Button handlers
     const onRefresh = () => {
         setRefreshing(true);
         loadComplaints(false);
     };
 
+    const handleGoBack = () => {
+        navigation.goBack();
+    };
+
+    const handleOpenComplaint = (complaint) => {
+        navigation.navigate('complaintdetail', {
+            complaint,
+            role: 'teacher',
+        });
+    };
+
+    const getItemKey = (item, idx) => {
+        return String(firstDefined([item.cid, item.Cid], idx));
+    };
+
+    // Render complaint card
     const renderItem = ({ item }) => {
         const cid = getField(item, 'cid', 'Cid');
         const status = String(getField(item, 'status', 'Status') || 'Pending');
@@ -94,12 +127,7 @@ export default function TeacherComplaints({ navigation, route }) {
             <TouchableOpacity
                 style={styles.card}
                 activeOpacity={0.85}
-                onPress={() =>
-                    navigation.navigate('complaintdetail', {
-                        complaint: item,
-                        role: 'teacher',
-                    })
-                }
+                onPress={() => handleOpenComplaint(item)}
             >
                 <View style={styles.cardTop}>
                     <Text style={styles.category} numberOfLines={1}>{category}</Text>
@@ -137,7 +165,7 @@ export default function TeacherComplaints({ navigation, route }) {
             <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backText}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Parent Complaints</Text>
@@ -167,7 +195,7 @@ export default function TeacherComplaints({ navigation, route }) {
             ) : (
                 <FlatList
                     data={complaints}
-                    keyExtractor={(item, idx) => String(item.cid ?? item.Cid ?? idx)}
+                    keyExtractor={getItemKey}
                     renderItem={renderItem}
                     contentContainerStyle={styles.list}
                     refreshControl={

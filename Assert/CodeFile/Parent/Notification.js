@@ -1,5 +1,5 @@
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     FlatList,
@@ -26,42 +26,63 @@ const FILTERS = [
     { key: 'unread', label: 'Unread' },
 ];
 
-// Works for both parent and teacher dashboards
+// Helper: returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
+// Helper: works for both parent and teacher dashboards
 const resolveRecipient = (params) => {
     const role = String(params?.role || 'parent').toLowerCase();
 
     if (role === 'teacher') {
-        const teacher = params?.teacher ?? {};
-        const id = params?.teacherId ?? teacher.tid ?? teacher.Tid;
-        return { apiRole: 'Teacher', id: id != null ? String(id) : null };
+        const teacher = firstDefined([params?.teacher], {});
+        const id = firstDefined([params?.teacherId, teacher.tid, teacher.Tid], undefined);
+        let idText = null;
+        if (id !== null && id !== undefined) {
+            idText = String(id);
+        }
+        return { apiRole: 'Teacher', id: idText };
     }
 
-    const parent = params?.parent ?? {};
-    const id = params?.parentId ?? parent.pid ?? parent.Pid;
-    return { apiRole: 'Parent', id: id != null ? String(id) : null };
+    const parent = firstDefined([params?.parent], {});
+    const id = firstDefined([params?.parentId, parent.pid, parent.Pid], undefined);
+    let idText = null;
+    if (id !== null && id !== undefined) {
+        idText = String(id);
+    }
+    return { apiRole: 'Parent', id: idText };
 };
 
-// Accepts camelCase or PascalCase from the API
+// Helper: accepts camelCase or PascalCase from the API
 const normalize = (n) => ({
-    id: n.notificationId ?? n.NotificationId,
-    type: n.notificationType ?? n.NotificationType ?? 'Announcement',
-    title: n.title ?? n.Title ?? '',
-    message: n.message ?? n.Message ?? '',
-    isRead: Boolean(n.isRead ?? n.IsRead),
+    id: firstDefined([n.notificationId, n.NotificationId], undefined),
+    type: firstDefined([n.notificationType, n.NotificationType], 'Announcement'),
+    title: firstDefined([n.title, n.Title], ''),
+    message: firstDefined([n.message, n.Message], ''),
+    isRead: Boolean(firstDefined([n.isRead, n.IsRead], false)),
 });
 
 export default function NotificationInboxScreen({ navigation, route }) {
-    const { apiRole, id: recipientId } = useMemo(
-        () => resolveRecipient(route?.params),
-        [route?.params]
-    );
+    // Route parameters
+    const recipient = resolveRecipient(route?.params);
+    const apiRole = recipient.apiRole;
+    const recipientId = recipient.id;
 
+    // State variables
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState('');
     const [filter, setFilter] = useState('all');
 
+    // Load data from backend
+    // Keep useCallback because load is in the useEffect dependency array below
     const load = useCallback(async (isRefresh = false) => {
         if (!recipientId) {
             setError('Account id not found. Please log in again.');
@@ -69,7 +90,11 @@ export default function NotificationInboxScreen({ navigation, route }) {
             return;
         }
 
-        isRefresh ? setRefreshing(true) : setLoading(true);
+        if (isRefresh) {
+            setRefreshing(true);
+        } else {
+            setLoading(true);
+        }
         setError('');
 
         try {
@@ -89,8 +114,21 @@ export default function NotificationInboxScreen({ navigation, route }) {
         load();
     }, [load]);
 
+    // Filter notifications
     const unreadCount = items.filter((n) => !n.isRead).length;
-    const visible = filter === 'unread' ? items.filter((n) => !n.isRead) : items;
+    let visible = items;
+    if (filter === 'unread') {
+        visible = items.filter((n) => !n.isRead);
+    }
+
+    // Button handlers
+    const handleGoBack = () => {
+        navigation.goBack();
+    };
+
+    const handleRefresh = () => {
+        load(true);
+    };
 
     const openItem = async (item) => {
         if (item.isRead) return;
@@ -109,6 +147,24 @@ export default function NotificationInboxScreen({ navigation, route }) {
             );
         }
     };
+
+    // Empty state text
+    let emptyTitle = 'No notifications yet';
+    if (error) {
+        emptyTitle = 'Something went wrong';
+    } else if (filter === 'unread') {
+        emptyTitle = 'No unread notifications';
+    }
+
+    const renderEmpty = () => (
+        <View style={styles.empty}>
+            <Text style={styles.emptyIcon}>{error ? '⚠️' : '🔔'}</Text>
+            <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+            <Text style={styles.emptyText}>
+                {error || 'Messages from the principal will appear here.'}
+            </Text>
+        </View>
+    );
 
     const renderItem = ({ item }) => {
         const isFinance = item.type === 'Finance';
@@ -144,7 +200,7 @@ export default function NotificationInboxScreen({ navigation, route }) {
             <View style={styles.header}>
                 <TouchableOpacity
                     accessibilityLabel="Go back"
-                    onPress={() => navigation.goBack()}
+                    onPress={handleGoBack}
                     style={styles.backButton}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
@@ -192,25 +248,11 @@ export default function NotificationInboxScreen({ navigation, route }) {
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
-                            onRefresh={() => load(true)}
+                            onRefresh={handleRefresh}
                             colors={[BLUE]}
                         />
                     }
-                    ListEmptyComponent={
-                        <View style={styles.empty}>
-                            <Text style={styles.emptyIcon}>{error ? '⚠️' : '🔔'}</Text>
-                            <Text style={styles.emptyTitle}>
-                                {error
-                                    ? 'Something went wrong'
-                                    : filter === 'unread'
-                                        ? 'No unread notifications'
-                                        : 'No notifications yet'}
-                            </Text>
-                            <Text style={styles.emptyText}>
-                                {error || 'Messages from the principal will appear here.'}
-                            </Text>
-                        </View>
-                    }
+                    ListEmptyComponent={renderEmpty}
                 />
             )}
         </SafeAreaView>

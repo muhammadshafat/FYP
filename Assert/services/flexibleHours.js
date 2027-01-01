@@ -1,18 +1,32 @@
-const pad2 = (n) => String(n).padStart(2, '0');
+// Helper function to add a leading zero for single-digit numbers (e.g. 5 -> "05")
+function padTwoDigits(number) {
+  if (number < 10) {
+    return '0' + number;
+  }
+  return String(number);
+}
 
 /**
  * Parses a time string ("15:00:00", "15:30", "3 PM", "3:30 PM")
  * into { hours24, minutes } or null if invalid.
  */
-export const parseTimeParts = (value) => {
-  const raw = String(value || '').trim().toUpperCase();
-  if (!raw) return null;
+export function parseTimeParts(value) {
+  let raw = '';
+  if (value !== null && value !== undefined) {
+    raw = String(value).trim().toUpperCase();
+  }
+  if (!raw) {
+    return null;
+  }
 
+  // Matches formats like "15:00:00", "15:30", "3 PM", or "3:30 PM"
   const match = raw.match(/^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(AM|PM)?$/);
-  if (!match) return null;
+  if (!match) {
+    return null;
+  }
 
   let hour = Number(match[1]);
-  const minutes = Number(match[2] || 0);
+  const minutes = match[2] ? Number(match[2]) : 0;
   const period = match[3];
 
   if (Number.isNaN(hour) || Number.isNaN(minutes) || minutes < 0 || minutes > 59) {
@@ -20,53 +34,81 @@ export const parseTimeParts = (value) => {
   }
 
   if (period) {
-    if (hour < 1 || hour > 12) return null;
+    if (hour < 1 || hour > 12) {
+      return null;
+    }
     if (period === 'AM') {
-      hour = hour === 12 ? 0 : hour;
+      if (hour === 12) {
+        hour = 0;
+      }
     } else {
-      hour = hour === 12 ? 12 : hour + 12;
+      if (hour !== 12) {
+        hour = hour + 12;
+      }
     }
   } else if (hour < 0 || hour > 23) {
     return null;
   }
 
-  return { hours24: hour, minutes };
-};
+  return { hours24: hour, minutes: minutes };
+}
 
-export const toTimeSpan = (value) => {
+// Converts a time string into "HH:MM:00" format for the backend
+export function toTimeSpan(value) {
   const parts = parseTimeParts(value);
-  if (!parts) return null;
-  return `${pad2(parts.hours24)}:${pad2(parts.minutes)}:00`;
-};
+  if (!parts) {
+    return null;
+  }
+  return padTwoDigits(parts.hours24) + ':' + padTwoDigits(parts.minutes) + ':00';
+}
 
-export const toMinutes = (value) => {
+// Converts a time string into total minutes since midnight (or -1 if invalid)
+export function toMinutes(value) {
   const parts = parseTimeParts(value);
-  if (!parts) return -1;
+  if (!parts) {
+    return -1;
+  }
   return parts.hours24 * 60 + parts.minutes;
-};
+}
 
-export const formatTimeLabel = (value) => {
+// Converts a time string into friendly 12-hour format (e.g. "3 PM" or "3:30 PM")
+export function formatTimeLabel(value) {
   const parts = parseTimeParts(value);
-  if (!parts) return null;
+  if (!parts) {
+    return null;
+  }
 
-  const displayHour = parts.hours24 % 12 || 12;
-  const displayPeriod = parts.hours24 >= 12 ? 'PM' : 'AM';
+  let displayHour = parts.hours24 % 12;
+  if (displayHour === 0) {
+    displayHour = 12;
+  }
+
+  let displayPeriod = 'AM';
+  if (parts.hours24 >= 12) {
+    displayPeriod = 'PM';
+  }
 
   if (parts.minutes === 0) {
-    return `${displayHour} ${displayPeriod}`;
+    return displayHour + ' ' + displayPeriod;
   }
-  return `${displayHour}:${pad2(parts.minutes)} ${displayPeriod}`;
-};
+  return displayHour + ':' + padTwoDigits(parts.minutes) + ' ' + displayPeriod;
+}
 
-export const formatSlotLabel = (startValue, endValue) => {
+// Combines start and end times into a label like "3 PM - 4 PM"
+export function formatSlotLabel(startValue, endValue) {
   const start = formatTimeLabel(startValue);
   const end = formatTimeLabel(endValue);
-  if (!start || !end) return '';
-  return `${start} - ${end}`;
-};
+  if (!start || !end) {
+    return '';
+  }
+  return start + ' - ' + end;
+}
 
-export const normalizeScheduleLabel = (value) => {
-  if (!value) return '';
+// Cleans up a schedule range label like "3:00pm – 4:00pm" into "3 PM - 4 PM"
+export function normalizeScheduleLabel(value) {
+  if (!value) {
+    return '';
+  }
   const cleaned = String(value)
     .trim()
     .toUpperCase()
@@ -74,19 +116,39 @@ export const normalizeScheduleLabel = (value) => {
     .replace(/\s+/g, ' ');
 
   const parts = cleaned.split('-');
-  if (parts.length !== 2) return cleaned;
+  if (parts.length !== 2) {
+    return cleaned;
+  }
 
   const start = formatTimeLabel(parts[0]);
   const end = formatTimeLabel(parts[1]);
-  if (!start || !end) return cleaned;
-  return `${start} - ${end}`;
-};
+  if (!start || !end) {
+    return cleaned;
+  }
+  return start + ' - ' + end;
+}
 
-export const normalizeSlot = (item) => {
-  if (!item) return null;
+// Converts a slot object or string into { startTime, endTime, label }
+export function normalizeSlot(item) {
+  if (!item) {
+    return null;
+  }
 
-  let rawStart = item.startTime ?? item.StartTime ?? item.starttime;
-  let rawEnd = item.endTime ?? item.EndTime ?? item.endtime;
+  let rawStart = item.startTime;
+  if (rawStart === undefined || rawStart === null) {
+    rawStart = item.StartTime;
+  }
+  if (rawStart === undefined || rawStart === null) {
+    rawStart = item.starttime;
+  }
+
+  let rawEnd = item.endTime;
+  if (rawEnd === undefined || rawEnd === null) {
+    rawEnd = item.EndTime;
+  }
+  if (rawEnd === undefined || rawEnd === null) {
+    rawEnd = item.endtime;
+  }
 
   if ((!rawStart || !rawEnd) && typeof item === 'string') {
     const parts = item.replace(/[–—]/g, '-').split('-');
@@ -103,61 +165,76 @@ export const normalizeSlot = (item) => {
   }
 
   return {
-    startTime,
-    endTime,
+    startTime: startTime,
+    endTime: endTime,
     label: formatSlotLabel(startTime, endTime),
   };
-};
+}
 
-export const normalizeFlexibleHoursList = (payload) => {
-  const rawList = Array.isArray(payload)
-    ? payload
-    : Array.isArray(payload?.data)
-      ? payload.data
-      : Array.isArray(payload?.Data)
-        ? payload.Data
-        : [];
+// Cleans, removes duplicates, and sorts a list of flexible time slots from the API
+export function normalizeFlexibleHoursList(payload) {
+  let rawList = [];
+  if (Array.isArray(payload)) {
+    rawList = payload;
+  } else if (payload && Array.isArray(payload.data)) {
+    rawList = payload.data;
+  } else if (payload && Array.isArray(payload.Data)) {
+    rawList = payload.Data;
+  }
 
-  const seen = new Set();
+  const seenKeys = [];
   const normalized = [];
 
-  rawList.forEach((entry) => {
-    const slot = normalizeSlot(entry);
-    if (!slot) return;
-    const key = `${slot.startTime}-${slot.endTime}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    normalized.push(slot);
-  });
+  for (let i = 0; i < rawList.length; i++) {
+    const slot = normalizeSlot(rawList[i]);
+    if (!slot) {
+      continue;
+    }
 
-  return normalized.sort((a, b) => {
+    const key = slot.startTime + '-' + slot.endTime;
+    if (seenKeys.includes(key)) {
+      continue;
+    }
+
+    seenKeys.push(key);
+    normalized.push(slot);
+  }
+
+  normalized.sort(function (a, b) {
     const diff = toMinutes(a.startTime) - toMinutes(b.startTime);
-    if (diff !== 0) return diff;
+    if (diff !== 0) {
+      return diff;
+    }
     return toMinutes(a.endTime) - toMinutes(b.endTime);
   });
-};
 
-// Preset 1-hour flexible slots from 8 AM to 10 PM
-export const PRESET_FLEXIBLE_SLOTS = Array.from({ length: 14 }, (_, idx) => {
-  const startHour = 8 + idx;
+  return normalized;
+}
+
+// Build preset 1-hour flexible slots from 8 AM to 10 PM
+const presetSlots = [];
+for (let startHour = 8; startHour < 22; startHour++) {
   const endHour = startHour + 1;
-  const startTime = `${pad2(startHour)}:00:00`;
-  const endTime = `${pad2(endHour)}:00:00`;
-  return {
-    startTime,
-    endTime,
+  const startTime = padTwoDigits(startHour) + ':00:00';
+  const endTime = padTwoDigits(endHour) + ':00:00';
+  presetSlots.push({
+    startTime: startTime,
+    endTime: endTime,
     label: formatSlotLabel(startTime, endTime),
-  };
-});
+  });
+}
+export const PRESET_FLEXIBLE_SLOTS = presetSlots;
 
-// 30-minute increments from 7:00 AM to 10:30 PM for custom flexible hour ranges
-export const CUSTOM_TIME_OPTIONS = Array.from({ length: 32 }, (_, idx) => {
-  const totalMins = 7 * 60 + idx * 30;
+// Build 30-minute time options from 7:00 AM to 10:30 PM
+const customTimeOptions = [];
+for (let i = 0; i < 32; i++) {
+  const totalMins = 7 * 60 + i * 30;
   const hours = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
-  const timeSpan = `${pad2(hours)}:${pad2(mins)}:00`;
-  return {
-    timeSpan,
+  const timeSpan = padTwoDigits(hours) + ':' + padTwoDigits(mins) + ':00';
+  customTimeOptions.push({
+    timeSpan: timeSpan,
     label: formatTimeLabel(timeSpan),
-  };
-});
+  });
+}
+export const CUSTOM_TIME_OPTIONS = customTimeOptions;

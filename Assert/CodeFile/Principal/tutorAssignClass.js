@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,83 +21,125 @@ import {
   submitTutorCourse,
 } from '../../services/api';
 
-// Dashboard sends: navigation.navigate(item.route, { principal })
-const getPrincipalFromParams = (params) => {
-  const p = params ?? {};
-  const nested = p.principal ?? p.principalData ?? p.user ?? p.loggedInUser ?? null;
-  if (nested && typeof nested === 'object') return nested;
-  if (p.pid ?? p.Pid ?? p.principalId ?? p.id) return p;
-  return {};
-};
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+  for (let i = 0; i < values.length; i += 1) {
+    const value = values[i];
+    if (value !== null && value !== undefined) {
+      return value;
+    }
+  }
+  return fallback;
+}
 
-const toRows = (res) => {
+// Safely checks if an object has its own key
+function hasKey(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+// Dashboard sends: navigation.navigate(item.route, { principal })
+function getPrincipalFromParams(params) {
+  const p = firstDefined([params], {});
+  const nested = firstDefined(
+    [p.principal, p.principalData, p.user, p.loggedInUser],
+    null
+  );
+  if (nested && typeof nested === 'object') return nested;
+  if (firstDefined([p.pid, p.Pid, p.principalId, p.id])) return p;
+  return {};
+}
+
+function toRows(res) {
   if (Array.isArray(res?.data)) return res.data;
   if (Array.isArray(res?.data?.data)) return res.data.data;
   return [];
-};
+}
 
-const getErrorMessage = (error, fallback) => {
+function getErrorMessage(error, fallback) {
   const data = error?.response?.data;
   if (typeof data === 'string' && data.trim()) return data;
   if (typeof data?.message === 'string' && data.message.trim()) return data.message;
   if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail;
   if (typeof data?.title === 'string' && data.title.trim()) return data.title;
   return fallback;
-};
+}
 
 // Allow digits and a single decimal point, max 2 decimals
-const cleanFee = (value) => {
+function cleanFee(value) {
   let v = String(value).replace(/[^\d.]/g, '');
   const firstDot = v.indexOf('.');
   if (firstDot !== -1) {
     v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, '');
-    const [whole, decimals = ''] = v.split('.');
+    const parts = v.split('.');
+    const whole = parts[0];
+    const decimals = parts[1] || '';
     v = `${whole}.${decimals.slice(0, 2)}`;
   }
   return v;
-};
+}
 
-const makeSubjectKey = (baseClassId, subjectName) =>
-  `${Number(baseClassId)}|${String(subjectName || '').trim().toLowerCase()}`;
+function makeSubjectKey(baseClassId, subjectName) {
+  return `${Number(baseClassId)}|${String(subjectName || '').trim().toLowerCase()}`;
+}
 
 export default function RequestToSchool({ navigation, route }) {
   // schoolId = principal id
   const principal = getPrincipalFromParams(route?.params);
   const schoolId = Number(
-    principal.pid ?? principal.Pid ?? principal.principalId ?? principal.id ?? 0
+    firstDefined(
+      [principal.pid, principal.Pid, principal.principalId, principal.id],
+      0
+    )
   );
 
   // Optional: a tutor passed from another screen is pre-selected
   const routeTutor = route?.params?.tutor;
-  const initialTutor = routeTutor
-    ? {
-        id: Number(routeTutor.tuid ?? routeTutor.Tuid ?? routeTutor.tutorId ?? routeTutor.id ?? 0),
-        label:
-          routeTutor.tname ?? routeTutor.Tname ?? routeTutor.name ?? routeTutor.Name ?? 'Selected tutor',
-      }
-    : null;
+  let initialTutor = null;
+  if (routeTutor) {
+    initialTutor = {
+      id: Number(
+        firstDefined(
+          [routeTutor.tuid, routeTutor.Tuid, routeTutor.tutorId, routeTutor.id],
+          0
+        )
+      ),
+      label: firstDefined(
+        [routeTutor.tname, routeTutor.Tname, routeTutor.name, routeTutor.Name],
+        'Selected tutor'
+      ),
+    };
+  }
 
+  // State variables
   const [tutors, setTutors] = useState([]);
-  const [selectedTutor, setSelectedTutor] = useState(initialTutor?.id ? initialTutor : null);
+  const [selectedTutor, setSelectedTutor] = useState(
+    initialTutor && initialTutor.id ? initialTutor : null
+  );
   const [loadingTutors, setLoadingTutors] = useState(true);
 
   const [classes, setClasses] = useState([]);
   const [loadingClasses, setLoadingClasses] = useState(false);
 
-  // Existing (baseClassId|subjectNameLower) entries in Tutor_request_school for selectedTutor
-  const [existingSubjectKeys, setExistingSubjectKeys] = useState(() => new Set());
+  // Lookup object of existing (baseClassId|subjectNameLower) entries in Tutor_request_school for selectedTutor
+  const [existingSubjectKeys, setExistingSubjectKeys] = useState({});
   const [loadingExisting, setLoadingExisting] = useState(false);
 
   // [{ classId (base class.cid), label (class name only), loading, bulkFee, totalSubjectCount, subjects: [{ subjectId, subjectName, selected, feePerMonth }] }]
   const [selectedClasses, setSelectedClasses] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const pendingClassIds = useRef(new Set());
+  // Tracks classes currently loading subjects so fast double-taps are ignored
+  const pendingClassIds = useRef([]);
+  // Always holds the latest selectedClasses list inside async functions
   const selectedRef = useRef([]);
   selectedRef.current = selectedClasses;
+  // Always holds the latest existing subject keys inside async functions
   const existingKeysRef = useRef(existingSubjectKeys);
   existingKeysRef.current = existingSubjectKeys;
+  // Tracks whether this screen is still open before updating state after an API call
   const mounted = useRef(true);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -105,43 +147,50 @@ export default function RequestToSchool({ navigation, route }) {
     };
   }, []);
 
-  // Load existing Tutor_request_school entries for the selected tutor
+  // Load data from backend
+  // Kept in useCallback because it is used in useFocusEffect's dependency array
   const loadExistingForTutor = useCallback(
     async (tutorId) => {
       if (!tutorId) {
-        setExistingSubjectKeys(new Set());
-        return new Set();
+        setExistingSubjectKeys({});
+        return {};
       }
       setLoadingExisting(true);
       try {
         const res = await getTutorSchoolRequestsByTutor(tutorId);
         const rows = toRows(res);
-        const keySet = new Set();
-        rows.forEach((row) => {
-          const rowSchoolId = Number(row.schoolId ?? row.SchoolId ?? 0);
-          if (schoolId > 0 && rowSchoolId > 0 && rowSchoolId !== schoolId) return;
-          const baseClassId = Number(row.baseClassId ?? row.BaseClassId ?? row.classId ?? row.ClassId ?? 0);
-          const subjectName = row.subjectName ?? row.SubjectName ?? '';
+        const existingMap = {};
+
+        for (let i = 0; i < rows.length; i += 1) {
+          const row = rows[i];
+          const rowSchoolId = Number(firstDefined([row.schoolId, row.SchoolId], 0));
+          if (schoolId > 0 && rowSchoolId > 0 && rowSchoolId !== schoolId) continue;
+
+          const baseClassId = Number(
+            firstDefined([row.baseClassId, row.BaseClassId, row.classId, row.ClassId], 0)
+          );
+          const subjectName = firstDefined([row.subjectName, row.SubjectName], '');
           if (baseClassId > 0 && subjectName) {
-            keySet.add(makeSubjectKey(baseClassId, subjectName));
+            existingMap[makeSubjectKey(baseClassId, subjectName)] = true;
           }
-        });
+        }
+
         if (mounted.current) {
-          setExistingSubjectKeys(keySet);
+          setExistingSubjectKeys(existingMap);
           // Also prune any already-expanded class subjects that now exist in DB
           setSelectedClasses((current) =>
             current.map((c) => ({
               ...c,
               subjects: c.subjects.filter(
-                (s) => !keySet.has(makeSubjectKey(c.classId, s.subjectName))
+                (s) => !hasKey(existingMap, makeSubjectKey(c.classId, s.subjectName))
               ),
             }))
           );
         }
-        return keySet;
+        return existingMap;
       } catch {
-        if (mounted.current) setExistingSubjectKeys(new Set());
-        return new Set();
+        if (mounted.current) setExistingSubjectKeys({});
+        return {};
       } finally {
         if (mounted.current) setLoadingExisting(false);
       }
@@ -150,6 +199,7 @@ export default function RequestToSchool({ navigation, route }) {
   );
 
   // Refresh existing entries whenever screen regains focus (e.g. after row deleted from table)
+  // useFocusEffect requires useCallback so it only re-subscribes when dependencies change
   useFocusEffect(
     useCallback(() => {
       if (selectedTutor?.id) {
@@ -164,14 +214,32 @@ export default function RequestToSchool({ navigation, route }) {
     getAllTutors()
       .then((res) => {
         if (!active) return;
-        const seen = new Set();
-        const list = toRows(res)
-          .map((t) => {
-            const id = Number(t?.tuid ?? t?.Tuid ?? t?.tutorId ?? t?.TutorId ?? t?.id ?? t?.Id ?? 0);
-            const name = t?.tname ?? t?.Tname ?? t?.name ?? t?.Name ?? t?.tutorName ?? t?.TutorName;
-            return { id, label: (typeof name === 'string' && name.trim()) || `Tutor ${id}` };
-          })
-          .filter((t) => Number.isFinite(t.id) && t.id > 0 && !seen.has(t.id) && seen.add(t.id));
+        const rows = toRows(res);
+        const seenIds = {};
+        const list = [];
+
+        for (let i = 0; i < rows.length; i += 1) {
+          const t = rows[i];
+          const id = Number(
+            firstDefined([t?.tuid, t?.Tuid, t?.tutorId, t?.TutorId, t?.id, t?.Id], 0)
+          );
+          const rawName = firstDefined([
+            t?.tname,
+            t?.Tname,
+            t?.name,
+            t?.Name,
+            t?.tutorName,
+            t?.TutorName,
+          ]);
+          const label =
+            typeof rawName === 'string' && rawName.trim() ? rawName.trim() : `Tutor ${id}`;
+
+          if (Number.isFinite(id) && id > 0 && !hasKey(seenIds, id)) {
+            seenIds[id] = true;
+            list.push({ id, label });
+          }
+        }
+
         setTutors(list);
       })
       .catch((error) => {
@@ -202,19 +270,22 @@ export default function RequestToSchool({ navigation, route }) {
     getBaseClasses(schoolId)
       .then((res) => {
         if (!active) return;
-        const seen = new Set();
-        setClasses(
-          toRows(res)
-            .map((item) => {
-              const id = Number(item.cid ?? item.Cid);
-              const name = String(item.cname ?? item.Cname ?? `Class ${id}`).trim();
-              return {
-                classId: id,
-                label: name,
-              };
-            })
-            .filter((c) => Number.isFinite(c.classId) && c.classId > 0 && !seen.has(c.classId) && seen.add(c.classId))
-        );
+        const rows = toRows(res);
+        const seenIds = {};
+        const list = [];
+
+        for (let i = 0; i < rows.length; i += 1) {
+          const item = rows[i];
+          const id = Number(firstDefined([item.cid, item.Cid]));
+          const name = String(firstDefined([item.cname, item.Cname], `Class ${id}`)).trim();
+
+          if (Number.isFinite(id) && id > 0 && !hasKey(seenIds, id)) {
+            seenIds[id] = true;
+            list.push({ classId: id, label: name });
+          }
+        }
+
+        setClasses(list);
       })
       .catch((error) => {
         if (active) {
@@ -232,111 +303,120 @@ export default function RequestToSchool({ navigation, route }) {
     };
   }, [schoolId]);
 
-  const handleSelectTutor = (tutor) => {
+  // Button and form handlers
+  function handleSelectTutor(tutor) {
     if (selectedTutor?.id === tutor.id) return;
     setSelectedTutor(tutor);
     setSelectedClasses([]);
     loadExistingForTutor(tutor.id);
-  };
+  }
 
-  const isClassSelected = (classId) => selectedClasses.some((c) => c.classId === classId);
+  function isClassSelected(classId) {
+    return selectedClasses.some((c) => c.classId === classId);
+  }
 
-  const toggleClass = useCallback(
-    async (cls) => {
-      if (pendingClassIds.current.has(cls.classId)) return;
+  async function toggleClass(cls) {
+    if (pendingClassIds.current.includes(cls.classId)) return;
 
-      if (selectedRef.current.some((c) => c.classId === cls.classId)) {
-        setSelectedClasses((current) => current.filter((c) => c.classId !== cls.classId));
-        return;
+    if (selectedRef.current.some((c) => c.classId === cls.classId)) {
+      setSelectedClasses((current) => current.filter((c) => c.classId !== cls.classId));
+      return;
+    }
+
+    pendingClassIds.current.push(cls.classId);
+    setSelectedClasses((current) => {
+      if (current.some((c) => c.classId === cls.classId)) {
+        return current;
       }
+      return [
+        ...current,
+        {
+          classId: cls.classId,
+          label: cls.label,
+          loading: true,
+          bulkFee: '',
+          totalSubjectCount: 0,
+          subjects: [],
+        },
+      ];
+    });
 
-      pendingClassIds.current.add(cls.classId);
-      setSelectedClasses((current) =>
-        current.some((c) => c.classId === cls.classId)
-          ? current
-          : [
-              ...current,
-              {
-                classId: cls.classId,
-                label: cls.label,
-                loading: true,
-                bulkFee: '',
-                totalSubjectCount: 0,
-                subjects: [],
-              },
-            ]
-      );
+    try {
+      const res = await getSubjectsByBaseClass(cls.classId);
+      if (!mounted.current) return;
 
-      try {
-        const res = await getSubjectsByBaseClass(cls.classId);
-        if (!mounted.current) return;
-        const seen = new Set();
-        const allSubjects = toRows(res)
-          .map((item) => {
-            const id = Number(item.sid ?? item.Sid);
-            const subjectName = String(item.sname ?? item.Sname ?? `Subject ${id}`).trim();
-            return {
-              subjectId: id,
-              subjectName,
-              selected: false,
-              feePerMonth: '',
-            };
-          })
-          .filter((s) => {
-            const key = s.subjectName.toLowerCase();
-            return Number.isFinite(s.subjectId) && s.subjectId > 0 && !seen.has(key) && seen.add(key);
+      const rows = toRows(res);
+      const seenNames = {};
+      const allSubjects = [];
+
+      for (let i = 0; i < rows.length; i += 1) {
+        const item = rows[i];
+        const id = Number(firstDefined([item.sid, item.Sid]));
+        const subjectName = String(
+          firstDefined([item.sname, item.Sname], `Subject ${id}`)
+        ).trim();
+        const nameKey = subjectName.toLowerCase();
+
+        if (Number.isFinite(id) && id > 0 && !hasKey(seenNames, nameKey)) {
+          seenNames[nameKey] = true;
+          allSubjects.push({
+            subjectId: id,
+            subjectName,
+            selected: false,
+            feePerMonth: '',
           });
-
-        // Hide any subject already present in Tutor_request_school for this tutor & class
-        const blocked = existingKeysRef.current;
-        const availableSubjects = allSubjects.filter(
-          (s) => !blocked.has(makeSubjectKey(cls.classId, s.subjectName))
-        );
-
-        setSelectedClasses((current) =>
-          current.map((c) =>
-            c.classId === cls.classId
-              ? {
-                  ...c,
-                  loading: false,
-                  totalSubjectCount: allSubjects.length,
-                  subjects: availableSubjects,
-                }
-              : c
-          )
-        );
-      } catch {
-        if (!mounted.current) return;
-        setSelectedClasses((current) =>
-          current.map((c) =>
-            c.classId === cls.classId
-              ? { ...c, loading: false, totalSubjectCount: 0, subjects: [] }
-              : c
-          )
-        );
-      } finally {
-        pendingClassIds.current.delete(cls.classId);
+        }
       }
-    },
-    []
-  );
 
-  const updateSubject = (classId, subjectId, patch) => {
+      // Hide any subject already present in Tutor_request_school for this tutor & class
+      const blocked = existingKeysRef.current;
+      const availableSubjects = [];
+      for (let i = 0; i < allSubjects.length; i += 1) {
+        const subject = allSubjects[i];
+        if (!hasKey(blocked, makeSubjectKey(cls.classId, subject.subjectName))) {
+          availableSubjects.push(subject);
+        }
+      }
+
+      setSelectedClasses((current) =>
+        current.map((c) => {
+          if (c.classId !== cls.classId) return c;
+          return {
+            ...c,
+            loading: false,
+            totalSubjectCount: allSubjects.length,
+            subjects: availableSubjects,
+          };
+        })
+      );
+    } catch {
+      if (!mounted.current) return;
+      setSelectedClasses((current) =>
+        current.map((c) => {
+          if (c.classId !== cls.classId) return c;
+          return { ...c, loading: false, totalSubjectCount: 0, subjects: [] };
+        })
+      );
+    } finally {
+      pendingClassIds.current = pendingClassIds.current.filter((id) => id !== cls.classId);
+    }
+  }
+
+  function updateSubject(classId, subjectId, patch) {
     setSelectedClasses((current) =>
-      current.map((c) =>
-        c.classId === classId
-          ? {
-              ...c,
-              subjects: c.subjects.map((s) =>
-                s.subjectId === subjectId ? { ...s, ...patch } : s
-              ),
-            }
-          : c
-      )
+      current.map((c) => {
+        if (c.classId !== classId) return c;
+        return {
+          ...c,
+          subjects: c.subjects.map((s) =>
+            s.subjectId === subjectId ? { ...s, ...patch } : s
+          ),
+        };
+      })
     );
-  };
+  }
 
-  const toggleAllSubjects = (classId) => {
+  function toggleAllSubjects(classId) {
     setSelectedClasses((current) =>
       current.map((c) => {
         if (c.classId !== classId || !c.subjects.length) return c;
@@ -352,45 +432,58 @@ export default function RequestToSchool({ navigation, route }) {
         };
       })
     );
-  };
+  }
 
-  const setClassBulkFee = (classId, value) => {
+  function setClassBulkFee(classId, value) {
     const cleaned = cleanFee(value);
     setSelectedClasses((current) =>
       current.map((c) => (c.classId === classId ? { ...c, bulkFee: cleaned } : c))
     );
-  };
+  }
 
-  const applyBulkFeeToClass = (classId) => {
-    const entry = selectedClasses.find((c) => c.classId === classId);
+  function applyBulkFeeToClass(classId) {
+    let entry = null;
+    for (let i = 0; i < selectedClasses.length; i += 1) {
+      if (selectedClasses[i].classId === classId) {
+        entry = selectedClasses[i];
+        break;
+      }
+    }
     if (!entry) return;
+
     const feeVal = Number(entry.bulkFee);
     if (!entry.bulkFee || !Number.isFinite(feeVal) || feeVal <= 0) {
       Alert.alert('Enter fee', 'Enter a monthly fee greater than zero to apply to all subjects.');
       return;
     }
+
     setSelectedClasses((current) =>
-      current.map((c) =>
-        c.classId === classId
-          ? {
-              ...c,
-              subjects: c.subjects.map((s) => ({
-                ...s,
-                selected: true,
-                feePerMonth: c.bulkFee,
-              })),
-            }
-          : c
-      )
+      current.map((c) => {
+        if (c.classId !== classId) return c;
+        return {
+          ...c,
+          subjects: c.subjects.map((s) => ({
+            ...s,
+            selected: true,
+            feePerMonth: c.bulkFee,
+          })),
+        };
+      })
     );
-  };
+  }
 
-  const anyLoading = useMemo(
-    () => loadingExisting || selectedClasses.some((c) => c.loading),
-    [loadingExisting, selectedClasses]
-  );
+  // Derived values
+  let anyLoading = loadingExisting;
+  for (let i = 0; i < selectedClasses.length; i += 1) {
+    if (selectedClasses[i].loading) {
+      anyLoading = true;
+      break;
+    }
+  }
 
-  const submitRequest = async () => {
+  const canSubmit = !!selectedTutor && selectedClasses.length > 0 && !anyLoading && !submitting;
+
+  async function submitRequest() {
     if (submitting) return;
 
     if (!selectedTutor?.id) {
@@ -412,7 +505,8 @@ export default function RequestToSchool({ navigation, route }) {
 
     const courses = [];
 
-    for (const cls of selectedClasses) {
+    for (let i = 0; i < selectedClasses.length; i += 1) {
+      const cls = selectedClasses[i];
       const chosen = cls.subjects.filter((s) => s.selected);
       if (!chosen.length) {
         if (cls.subjects.length === 0) {
@@ -425,7 +519,8 @@ export default function RequestToSchool({ navigation, route }) {
         return;
       }
 
-      for (const subject of chosen) {
+      for (let j = 0; j < chosen.length; j += 1) {
+        const subject = chosen[j];
         const fee = Number(subject.feePerMonth);
         if (!subject.feePerMonth || !Number.isFinite(fee) || fee <= 0) {
           Alert.alert(
@@ -478,9 +573,209 @@ export default function RequestToSchool({ navigation, route }) {
     } finally {
       if (mounted.current) setSubmitting(false);
     }
-  };
+  }
 
-  const canSubmit = !!selectedTutor && selectedClasses.length > 0 && !anyLoading && !submitting;
+  // Render helpers
+  function renderTutorCard(tutor) {
+    const selected = selectedTutor?.id === tutor.id;
+    return (
+      <TouchableOpacity
+        key={tutor.id}
+        accessibilityRole="radio"
+        accessibilityState={{ selected }}
+        style={[styles.tutorCard, selected && styles.tutorCardSelected]}
+        onPress={() => handleSelectTutor(tutor)}
+        activeOpacity={0.8}
+      >
+        <View style={[styles.radio, selected && styles.radioSelected]}>
+          {selected ? <View style={styles.radioDot} /> : null}
+        </View>
+        <Text style={styles.subjectName}>{tutor.label}</Text>
+      </TouchableOpacity>
+    );
+  }
+
+  function renderTutorsSection() {
+    if (loadingTutors) {
+      return (
+        <View style={styles.loadingRow}>
+          <ActivityIndicator color="#2563EB" />
+          <Text style={styles.mutedText}>Loading tutors…</Text>
+        </View>
+      );
+    }
+    if (tutors.length === 0) {
+      return <Text style={styles.helperText}>No tutors available.</Text>;
+    }
+    return tutors.map(renderTutorCard);
+  }
+
+  function renderSubjectCard(cls, subject) {
+    function handleToggleSubject() {
+      updateSubject(cls.classId, subject.subjectId, {
+        selected: !subject.selected,
+      });
+    }
+
+    function handleChangeFee(value) {
+      updateSubject(cls.classId, subject.subjectId, {
+        feePerMonth: cleanFee(value),
+      });
+    }
+
+    return (
+      <View key={subject.subjectId} style={styles.subjectCard}>
+        <TouchableOpacity
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: subject.selected }}
+          style={styles.subjectSelectRow}
+          onPress={handleToggleSubject}
+        >
+          <View
+            style={[
+              styles.checkbox,
+              subject.selected && styles.checkboxSelected,
+            ]}
+          >
+            {subject.selected ? (
+              <Text style={styles.checkboxTick}>✓</Text>
+            ) : null}
+          </View>
+          <Text style={styles.subjectName}>{subject.subjectName}</Text>
+        </TouchableOpacity>
+        {subject.selected ? (
+          <View style={styles.feeRow}>
+            <Text style={styles.feeLabel}>Monthly fee</Text>
+            <TextInput
+              style={styles.feeInput}
+              value={subject.feePerMonth}
+              onChangeText={handleChangeFee}
+              placeholder="0.00"
+              placeholderTextColor="#94A3B8"
+              keyboardType="decimal-pad"
+              maxLength={10}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  function renderClassSubjects(cls, entry, allSubjectsSelected) {
+    if (entry.loading) {
+      return (
+        <View style={styles.loadingRow}>
+          <ActivityIndicator color="#2563EB" />
+          <Text style={styles.mutedText}>Loading subjects…</Text>
+        </View>
+      );
+    }
+    if (entry.subjects.length === 0) {
+      const emptyMsg =
+        entry.totalSubjectCount > 0
+          ? `All subjects of ${cls.label} are already added for this tutor.`
+          : 'No subjects are assigned to this class yet.';
+      return <Text style={styles.helperText}>{emptyMsg}</Text>;
+    }
+    return (
+      <>
+        {/* Select All Remaining Subjects + Bulk Fee Row */}
+        <View style={styles.allSubjectsCard}>
+          <TouchableOpacity
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: allSubjectsSelected }}
+            style={styles.subjectSelectRow}
+            onPress={() => toggleAllSubjects(cls.classId)}
+          >
+            <View
+              style={[
+                styles.checkbox,
+                allSubjectsSelected && styles.checkboxSelected,
+              ]}
+            >
+              {allSubjectsSelected ? (
+                <Text style={styles.checkboxTick}>✓</Text>
+              ) : null}
+            </View>
+            <Text style={styles.allSubjectsText}>
+              All Available Subjects ({entry.subjects.length})
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.bulkFeeRow}>
+            <TextInput
+              style={styles.bulkFeeInput}
+              value={entry.bulkFee}
+              onChangeText={(value) => setClassBulkFee(cls.classId, value)}
+              placeholder="Fee for all subjects"
+              placeholderTextColor="#94A3B8"
+              keyboardType="decimal-pad"
+              maxLength={10}
+            />
+            <TouchableOpacity
+              style={styles.applyFeeBtn}
+              onPress={() => applyBulkFeeToClass(cls.classId)}
+            >
+              <Text style={styles.applyFeeBtnText}>Apply All</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {entry.subjects.map((subject) => renderSubjectCard(cls, subject))}
+      </>
+    );
+  }
+
+  function renderClassCard(cls) {
+    const selected = isClassSelected(cls.classId);
+    const entry = selectedClasses.find((c) => c.classId === cls.classId);
+    const allSubjectsSelected =
+      !!entry &&
+      entry.subjects.length > 0 &&
+      entry.subjects.every((s) => s.selected);
+
+    return (
+      <View key={cls.classId} style={styles.classCard}>
+        <TouchableOpacity
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: selected }}
+          style={styles.subjectSelectRow}
+          onPress={() => toggleClass(cls)}
+        >
+          <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
+            {selected ? <Text style={styles.checkboxTick}>✓</Text> : null}
+          </View>
+          <View style={styles.flex}>
+            <Text style={styles.subjectName}>{cls.label}</Text>
+            <Text style={styles.allSectionsHint}>
+              Valid for all sections of {cls.label}
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        {selected && entry ? (
+          <View style={styles.subjectsBox}>
+            {renderClassSubjects(cls, entry, allSubjectsSelected)}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  function renderClassesSection() {
+    if (loadingClasses || loadingExisting) {
+      return (
+        <View style={styles.loadingRow}>
+          <ActivityIndicator color="#2563EB" />
+          <Text style={styles.mutedText}>Loading classes…</Text>
+        </View>
+      );
+    }
+    if (classes.length === 0) {
+      return <Text style={styles.helperText}>No classes are linked to this school yet.</Text>;
+    }
+    return classes.map(renderClassCard);
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -513,183 +808,14 @@ export default function RequestToSchool({ navigation, route }) {
           {/* Tutors */}
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Select Tutor</Text>
-            {loadingTutors ? (
-              <View style={styles.loadingRow}>
-                <ActivityIndicator color="#2563EB" />
-                <Text style={styles.mutedText}>Loading tutors…</Text>
-              </View>
-            ) : tutors.length ? (
-              tutors.map((tutor) => {
-                const selected = selectedTutor?.id === tutor.id;
-                return (
-                  <TouchableOpacity
-                    key={tutor.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected }}
-                    style={[styles.tutorCard, selected && styles.tutorCardSelected]}
-                    onPress={() => handleSelectTutor(tutor)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.radio, selected && styles.radioSelected]}>
-                      {selected ? <View style={styles.radioDot} /> : null}
-                    </View>
-                    <Text style={styles.subjectName}>{tutor.label}</Text>
-                  </TouchableOpacity>
-                );
-              })
-            ) : (
-              <Text style={styles.helperText}>No tutors available.</Text>
-            )}
+            {renderTutorsSection()}
           </View>
 
           {/* Classes (base classes only — valid for all sections) */}
           {selectedTutor ? (
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Classes & Subjects</Text>
-              {loadingClasses || loadingExisting ? (
-                <View style={styles.loadingRow}>
-                  <ActivityIndicator color="#2563EB" />
-                  <Text style={styles.mutedText}>Loading classes…</Text>
-                </View>
-              ) : classes.length ? (
-                classes.map((cls) => {
-                  const selected = isClassSelected(cls.classId);
-                  const entry = selectedClasses.find((c) => c.classId === cls.classId);
-                  const allSubjectsSelected =
-                    !!entry &&
-                    entry.subjects.length > 0 &&
-                    entry.subjects.every((s) => s.selected);
-
-                  return (
-                    <View key={cls.classId} style={styles.classCard}>
-                      <TouchableOpacity
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: selected }}
-                        style={styles.subjectSelectRow}
-                        onPress={() => toggleClass(cls)}
-                      >
-                        <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
-                          {selected ? <Text style={styles.checkboxTick}>✓</Text> : null}
-                        </View>
-                        <View style={styles.flex}>
-                          <Text style={styles.subjectName}>{cls.label}</Text>
-                          <Text style={styles.allSectionsHint}>
-                            Valid for all sections of {cls.label}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-
-                      {selected && entry ? (
-                        <View style={styles.subjectsBox}>
-                          {entry.loading ? (
-                            <View style={styles.loadingRow}>
-                              <ActivityIndicator color="#2563EB" />
-                              <Text style={styles.mutedText}>Loading subjects…</Text>
-                            </View>
-                          ) : entry.subjects.length ? (
-                            <>
-                              {/* Select All Remaining Subjects + Bulk Fee Row */}
-                              <View style={styles.allSubjectsCard}>
-                                <TouchableOpacity
-                                  accessibilityRole="checkbox"
-                                  accessibilityState={{ checked: allSubjectsSelected }}
-                                  style={styles.subjectSelectRow}
-                                  onPress={() => toggleAllSubjects(cls.classId)}
-                                >
-                                  <View
-                                    style={[
-                                      styles.checkbox,
-                                      allSubjectsSelected && styles.checkboxSelected,
-                                    ]}
-                                  >
-                                    {allSubjectsSelected ? (
-                                      <Text style={styles.checkboxTick}>✓</Text>
-                                    ) : null}
-                                  </View>
-                                  <Text style={styles.allSubjectsText}>
-                                    All Available Subjects ({entry.subjects.length})
-                                  </Text>
-                                </TouchableOpacity>
-
-                                <View style={styles.bulkFeeRow}>
-                                  <TextInput
-                                    style={styles.bulkFeeInput}
-                                    value={entry.bulkFee}
-                                    onChangeText={(value) => setClassBulkFee(cls.classId, value)}
-                                    placeholder="Fee for all subjects"
-                                    placeholderTextColor="#94A3B8"
-                                    keyboardType="decimal-pad"
-                                    maxLength={10}
-                                  />
-                                  <TouchableOpacity
-                                    style={styles.applyFeeBtn}
-                                    onPress={() => applyBulkFeeToClass(cls.classId)}
-                                  >
-                                    <Text style={styles.applyFeeBtnText}>Apply All</Text>
-                                  </TouchableOpacity>
-                                </View>
-                              </View>
-
-                              {entry.subjects.map((subject) => (
-                                <View key={subject.subjectId} style={styles.subjectCard}>
-                                  <TouchableOpacity
-                                    accessibilityRole="checkbox"
-                                    accessibilityState={{ checked: subject.selected }}
-                                    style={styles.subjectSelectRow}
-                                    onPress={() =>
-                                      updateSubject(cls.classId, subject.subjectId, {
-                                        selected: !subject.selected,
-                                      })
-                                    }
-                                  >
-                                    <View
-                                      style={[
-                                        styles.checkbox,
-                                        subject.selected && styles.checkboxSelected,
-                                      ]}
-                                    >
-                                      {subject.selected ? (
-                                        <Text style={styles.checkboxTick}>✓</Text>
-                                      ) : null}
-                                    </View>
-                                    <Text style={styles.subjectName}>{subject.subjectName}</Text>
-                                  </TouchableOpacity>
-                                  {subject.selected ? (
-                                    <View style={styles.feeRow}>
-                                      <Text style={styles.feeLabel}>Monthly fee</Text>
-                                      <TextInput
-                                        style={styles.feeInput}
-                                        value={subject.feePerMonth}
-                                        onChangeText={(value) =>
-                                          updateSubject(cls.classId, subject.subjectId, {
-                                            feePerMonth: cleanFee(value),
-                                          })
-                                        }
-                                        placeholder="0.00"
-                                        placeholderTextColor="#94A3B8"
-                                        keyboardType="decimal-pad"
-                                        maxLength={10}
-                                      />
-                                    </View>
-                                  ) : null}
-                                </View>
-                              ))}
-                            </>
-                          ) : (
-                            <Text style={styles.helperText}>
-                              {entry.totalSubjectCount > 0
-                                ? `All subjects of ${cls.label} are already added for this tutor.`
-                                : 'No subjects are assigned to this class yet.'}
-                            </Text>
-                          )}
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })
-              ) : (
-                <Text style={styles.helperText}>No classes are linked to this school yet.</Text>
-              )}
+              {renderClassesSection()}
             </View>
           ) : null}
         </ScrollView>

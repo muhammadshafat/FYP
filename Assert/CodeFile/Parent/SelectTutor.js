@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -37,49 +37,158 @@ import {
 // HELPERS
 // ------------------------------------------------
 
+// Helper: returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== null && values[i] !== undefined) {
+      return values[i];
+    }
+  }
+  return fallback;
+}
+
 const getArray = (response) => {
-  const data = response?.data ?? response;
+  const data = firstDefined([response?.data], response);
   return Array.isArray(data) ? data : [];
 };
 
 // Supports common API response shapes.
 const extractBookedSchedules = (response) => {
-  const data = response?.data ?? response;
+  const data = firstDefined([response?.data], response);
 
   if (!Array.isArray(data)) {
     throw new Error('Booked schedules response is not an array.');
   }
 
-  return data
-    .map((item) => {
-      if (typeof item === 'string') return item;
-      if (!item || typeof item !== 'object') return '';
+  const labels = [];
+  for (let i = 0; i < data.length; i++) {
+    const item = data[i];
+    let rawValue = '';
 
-      const schedule =
-        item.schedule && typeof item.schedule === 'object'
-          ? item.schedule
-          : item;
-
-      const startTime = schedule.startTime ?? schedule.StartTime;
-      const endTime = schedule.endTime ?? schedule.EndTime;
-
-      if (startTime != null && endTime != null) {
-        return `${startTime} - ${endTime}`;
+    if (typeof item === 'string') {
+      rawValue = item;
+    } else if (item && typeof item === 'object') {
+      let schedule = item;
+      if (item.schedule && typeof item.schedule === 'object') {
+        schedule = item.schedule;
       }
 
-      return (
-        schedule.schedule ??
-        schedule.preferredSchedule ??
-        schedule.Schedule ??
-        schedule.PreferredSchedule ??
-        schedule.preferred_schedule ??
-        schedule.timeSlot ??
-        schedule.timeslot ??
-        ''
-      );
+      const startTime = firstDefined([schedule.startTime, schedule.StartTime], undefined);
+      const endTime = firstDefined([schedule.endTime, schedule.EndTime], undefined);
+
+      if (startTime != null && endTime != null) {
+        rawValue = `${startTime} - ${endTime}`;
+      } else {
+        rawValue = firstDefined([
+          schedule.schedule,
+          schedule.preferredSchedule,
+          schedule.Schedule,
+          schedule.PreferredSchedule,
+          schedule.preferred_schedule,
+          schedule.timeSlot,
+          schedule.timeslot,
+        ], '');
+      }
+    }
+
+    const trimmed = String(rawValue || '').trim();
+    if (trimmed) {
+      labels.push(trimmed);
+    }
+  }
+
+  return labels;
+};
+
+// Helper: normalize tutor records from the API
+const normalizeTutorsList = (response, defaultClassName) => {
+  return getArray(response)
+    .map((tutor) => ({
+      ...tutor,
+
+      tuid: Number(firstDefined([
+        tutor.tuid,
+        tutor.tutorId,
+        tutor.id,
+      ], undefined)),
+
+      name:
+        tutor.name ||
+        tutor.tname ||
+        tutor.tutorName ||
+        tutor.tutorname ||
+        'Unknown Tutor',
+
+      email:
+        tutor.email ||
+        tutor.tutorEmail ||
+        '',
+
+      qualification:
+        tutor.qualification ||
+        tutor.education ||
+        'Not provided',
+
+      experience:
+        tutor.experience != null
+          ? `${tutor.experience} years`
+          : 'Not provided',
+
+      className:
+        tutor.className ||
+        tutor.cname ||
+        defaultClassName,
+
+      classSection:
+        tutor.classSection ||
+        tutor.section ||
+        '',
+
+      subjectName:
+        tutor.subjectName ||
+        tutor.sname ||
+        'Not available',
+
+      feePerMonth: Number(firstDefined([
+        tutor.feePerMonth,
+        tutor.fee,
+      ], 0)),
+    }))
+    .filter((tutor) => tutor.tuid > 0);
+};
+
+// Helper: load flexible hours for a list of unique tutors and return a map by tutor id
+const fetchFlexibleHoursMap = async (tutorList) => {
+  const uniqueIds = [];
+  const items = tutorList || [];
+
+  for (let i = 0; i < items.length; i++) {
+    const id = Number(items[i].tuid);
+    if (id > 0 && !uniqueIds.includes(id)) {
+      uniqueIds.push(id);
+    }
+  }
+
+  if (uniqueIds.length === 0) return {};
+
+  const results = await Promise.all(
+    uniqueIds.map(async (tuid) => {
+      try {
+        const res = await getTutorFlexibleHours(tuid);
+        return [tuid, normalizeFlexibleHoursList(res?.data)];
+      } catch (err) {
+        console.log(`Flexible hours fetch error for tutor ${tuid}:`, err?.message);
+        return [tuid, []];
+      }
     })
-    .map((value) => String(value || '').trim())
-    .filter(Boolean);
+  );
+
+  const map = {};
+  for (let i = 0; i < results.length; i++) {
+    const pair = results[i];
+    map[pair[0]] = pair[1];
+  }
+  return map;
 };
 
 // ------------------------------------------------
@@ -174,13 +283,18 @@ const SelectTutorScreen = ({ navigation, route }) => {
   // AVAILABLE SCHEDULES (FROM TUTOR FLEXIBLE HOURS)
   // ------------------------------------------------
 
-  const availableSchedules = useMemo(() => {
-    const booked = new Set(bookedSchedules.map(normalizeScheduleLabel));
+  const bookedLabels = [];
+  for (let i = 0; i < bookedSchedules.length; i++) {
+    bookedLabels.push(normalizeScheduleLabel(bookedSchedules[i]));
+  }
 
-    return tutorFlexibleHours.filter(
-      (slot) => !booked.has(normalizeScheduleLabel(slot.label))
-    );
-  }, [tutorFlexibleHours, bookedSchedules]);
+  const availableSchedules = [];
+  for (let i = 0; i < tutorFlexibleHours.length; i++) {
+    const slot = tutorFlexibleHours[i];
+    if (!bookedLabels.includes(normalizeScheduleLabel(slot.label))) {
+      availableSchedules.push(slot);
+    }
+  }
 
   // ------------------------------------------------
   // NORMALIZE SUBJECT DATA
@@ -191,12 +305,12 @@ const SelectTutorScreen = ({ navigation, route }) => {
       .map((subject) => ({
         ...subject,
 
-        sid: Number(
-          subject.sid ??
-          subject.subid ??
-          subject.subjectId ??
-          subject.id
-        ),
+        sid: Number(firstDefined([
+          subject.sid,
+          subject.subid,
+          subject.subjectId,
+          subject.id,
+        ], undefined)),
 
         sname:
           subject.sname ||
@@ -204,96 +318,8 @@ const SelectTutorScreen = ({ navigation, route }) => {
           subject.name ||
           'Unknown Subject',
       }))
-      .filter(subject => subject.sid > 0);
+      .filter((subject) => subject.sid > 0);
   };
-
-  // ------------------------------------------------
-  // NORMALIZE TUTOR DATA
-  // ------------------------------------------------
-
-  const normalizeTutors = useCallback((response) => {
-    return getArray(response)
-      .map((tutor) => ({
-        ...tutor,
-
-        tuid: Number(
-          tutor.tuid ??
-          tutor.tutorId ??
-          tutor.id
-        ),
-
-        name:
-          tutor.name ||
-          tutor.tname ||
-          tutor.tutorName ||
-          tutor.tutorname ||
-          'Unknown Tutor',
-
-        email:
-          tutor.email ||
-          tutor.tutorEmail ||
-          '',
-
-        qualification:
-          tutor.qualification ||
-          tutor.education ||
-          'Not provided',
-
-        experience:
-          tutor.experience != null
-            ? `${tutor.experience} years`
-            : 'Not provided',
-
-        className:
-          tutor.className ||
-          tutor.cname ||
-          className,
-
-        classSection:
-          tutor.classSection ||
-          tutor.section ||
-          '',
-
-        subjectName:
-          tutor.subjectName ||
-          tutor.sname ||
-          'Not available',
-
-        feePerMonth: Number(
-          tutor.feePerMonth ??
-          tutor.fee ??
-          0
-        ),
-      }))
-      .filter(tutor => tutor.tuid > 0);
-  }, [className]);
-
-  const loadFlexibleHoursForTutors = useCallback(async (tutorList) => {
-    const uniqueIds = Array.from(
-      new Set((tutorList || []).map((t) => Number(t.tuid)).filter((id) => id > 0))
-    );
-    if (uniqueIds.length === 0) return;
-
-    const results = await Promise.all(
-      uniqueIds.map(async (tuid) => {
-        try {
-          const res = await getTutorFlexibleHours(tuid);
-          return [tuid, normalizeFlexibleHoursList(res?.data)];
-        } catch (err) {
-          console.log(`Flexible hours fetch error for tutor ${tuid}:`, err?.message);
-          return [tuid, []];
-        }
-      })
-    );
-
-    setFlexibleHoursByTutor((prev) => {
-      const next = { ...prev };
-      results.forEach(([tuid, slots]) => {
-        next[tuid] = slots;
-      });
-      return next;
-    });
-  }, []);
 
   // ------------------------------------------------
   // LOAD TUTORS USING CLASS ID AND SUBJECT ID
@@ -323,9 +349,12 @@ const SelectTutorScreen = ({ navigation, route }) => {
         subjectID
       );
 
-      const tutorData = normalizeTutors(response);
+      const tutorData = normalizeTutorsList(response, className);
       setTutors(tutorData);
-      loadFlexibleHoursForTutors(tutorData);
+      const hoursMap = await fetchFlexibleHoursMap(tutorData);
+      if (Object.keys(hoursMap).length > 0) {
+        setFlexibleHoursByTutor((prev) => ({ ...prev, ...hoursMap }));
+      }
 
       console.log('Tutor API Response:', response?.data);
       console.log('Normalized Tutors:', tutorData);
@@ -352,6 +381,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
   // LOAD SUBJECTS USING SELECTED STUDENT CLASS ID
   // ------------------------------------------------
 
+  // Keep useCallback because fetchClassData is in the useEffect dependency array below
   const fetchClassData = useCallback(async () => {
     const cid = Number(classId);
 
@@ -393,9 +423,12 @@ const SelectTutorScreen = ({ navigation, route }) => {
         firstSubject.sid
       );
 
-      const tutorData = normalizeTutors(tutorResponse);
+      const tutorData = normalizeTutorsList(tutorResponse, className);
       setTutors(tutorData);
-      loadFlexibleHoursForTutors(tutorData);
+      const hoursMap = await fetchFlexibleHoursMap(tutorData);
+      if (Object.keys(hoursMap).length > 0) {
+        setFlexibleHoursByTutor((prev) => ({ ...prev, ...hoursMap }));
+      }
 
       console.log('Selected Class ID:', cid);
       console.log('Selected Subject ID:', firstSubject.sid);
@@ -420,7 +453,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
       setLoadingSubjects(false);
       setLoadingTutors(false);
     }
-  }, [classId, loadFlexibleHoursForTutors, normalizeTutors]);
+  }, [classId, className]);
 
   // ------------------------------------------------
   // SELECT SUBJECT AND LOAD MATCHING TUTORS
@@ -446,6 +479,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
   // LOAD PARENT REQUESTS
   // ------------------------------------------------
 
+  // Keep useCallback because fetchSentRequests is in the useEffect dependency array below
   const fetchSentRequests = useCallback(async () => {
     if (!pid) {
       setSentRequests([]);
@@ -559,12 +593,10 @@ const SelectTutorScreen = ({ navigation, route }) => {
   // FILTER TUTORS
   // ------------------------------------------------
 
-  const filteredTutors = useMemo(() => {
-    const search = searchText.trim().toLowerCase();
-
-    if (!search) return tutors;
-
-    return tutors.filter((tutor) => {
+  const search = searchText.trim().toLowerCase();
+  let filteredTutors = tutors;
+  if (search) {
+    filteredTutors = tutors.filter((tutor) => {
       return (
         tutor.name?.toLowerCase().includes(search) ||
         tutor.email?.toLowerCase().includes(search) ||
@@ -572,7 +604,38 @@ const SelectTutorScreen = ({ navigation, route }) => {
         tutor.subjectName?.toLowerCase().includes(search)
       );
     });
-  }, [tutors, searchText]);
+  }
+
+  // ------------------------------------------------
+  // BUTTON HANDLERS
+  // ------------------------------------------------
+
+  const handleGoBack = () => {
+    navigation.goBack();
+  };
+
+  const handleSelectFindTab = () => {
+    setActiveTab('find');
+  };
+
+  const handleSelectSentTab = () => {
+    setActiveTab('sent');
+    fetchSentRequests();
+  };
+
+  const handleCloseRequestModal = () => {
+    setRequestModalVisible(false);
+  };
+
+  const handleRetrySchedules = () => {
+    fetchBookedSchedules(selectedTutor?.tuid);
+  };
+
+  const isSubmitDisabled =
+    sendingRequest ||
+    loadingSchedules ||
+    scheduleError ||
+    availableSchedules.length === 0;
 
   // ------------------------------------------------
   // OPEN REQUEST MODAL
@@ -788,12 +851,12 @@ const SelectTutorScreen = ({ navigation, route }) => {
       item.status || item.requestStatus || 'pending'
     ).toLowerCase();
 
-    const statusColor =
-      status === 'accept' || status === 'accepted'
-        ? '#16834A'
-        : status === 'reject' || status === 'rejected'
-        ? '#D64545'
-        : '#D18B16';
+    let statusColor = '#D18B16';
+    if (status === 'accept' || status === 'accepted') {
+      statusColor = '#16834A';
+    } else if (status === 'reject' || status === 'rejected') {
+      statusColor = '#D64545';
+    }
 
     return (
       <View style={styles.requestCard}>
@@ -833,6 +896,225 @@ const SelectTutorScreen = ({ navigation, route }) => {
   };
 
   // ------------------------------------------------
+  // SECTION RENDER HELPERS
+  // ------------------------------------------------
+
+  const renderSubjectsSection = () => {
+    if (loadingSubjects) {
+      return (
+        <ActivityIndicator
+          size="small"
+          color="#173B68"
+        />
+      );
+    }
+
+    if (subjects.length === 0) {
+      return (
+        <Text style={styles.emptyText}>
+          No subjects found for this class.
+        </Text>
+      );
+    }
+
+    return (
+      <View style={styles.subjectContainer}>
+        {subjects.map((subject) => (
+          <TouchableOpacity
+            key={String(subject.sid)}
+            style={[
+              styles.subjectButton,
+              selectedSubject?.sid === subject.sid &&
+                styles.selectedSubjectButton,
+            ]}
+            onPress={() => handleSubjectSelect(subject)}
+          >
+            <Text
+              style={[
+                styles.subjectText,
+                selectedSubject?.sid === subject.sid &&
+                  styles.selectedSubjectText,
+              ]}
+            >
+              {subject.sname}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
+  };
+
+  const renderFindHeader = () => (
+    <>
+      <View style={styles.studentCard}>
+        <Text style={styles.sectionTitle}>
+          Selected Student
+        </Text>
+
+        <Text style={styles.studentInfo}>
+          Student: {studentName}
+        </Text>
+
+        <Text style={styles.studentInfo}>
+          Student ID: {studentId || 'Not received'}
+        </Text>
+
+        <Text style={styles.studentInfo}>
+          Class: {className}
+        </Text>
+
+        <Text style={styles.studentInfo}>
+          Class ID: {classId || 'Not received'}
+        </Text>
+
+        <Text style={styles.helperText}>
+          Subjects are loaded using the student's class.
+          Tutors are loaded using the selected class and subject.
+        </Text>
+      </View>
+
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>
+          Select Subject
+        </Text>
+
+        {renderSubjectsSection()}
+      </View>
+
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>
+          Available Tutors
+        </Text>
+
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search tutor by name, email or qualification"
+          placeholderTextColor="#888"
+          value={searchText}
+          onChangeText={setSearchText}
+        />
+
+        {loadingTutors && (
+          <ActivityIndicator
+            size="large"
+            color="#173B68"
+            style={styles.loader}
+          />
+        )}
+
+        {!loadingTutors && tutors.length === 0 && (
+          <Text style={styles.emptyText}>
+            No tutors are available for this class and subject.
+          </Text>
+        )}
+
+        {!loadingTutors &&
+          tutors.length > 0 &&
+          filteredTutors.length === 0 && (
+            <Text style={styles.emptyText}>
+              No tutors match your search.
+            </Text>
+          )}
+      </View>
+    </>
+  );
+
+  const renderSentEmpty = () => {
+    if (loadingRequests) {
+      return (
+        <ActivityIndicator
+          size="large"
+          color="#173B68"
+          style={styles.loader}
+        />
+      );
+    }
+
+    return (
+      <Text style={styles.emptyText}>
+        You have not sent any tutor requests yet.
+      </Text>
+    );
+  };
+
+  const renderScheduleSection = () => {
+    if (loadingSchedules) {
+      return (
+        <View style={styles.scheduleLoading}>
+          <ActivityIndicator
+            size="small"
+            color="#173B68"
+          />
+          <Text style={styles.scheduleLoadingText}>
+            Loading flexible hours...
+          </Text>
+        </View>
+      );
+    }
+
+    if (scheduleError) {
+      return (
+        <View>
+          <Text style={styles.noScheduleText}>
+            Unable to load flexible hours.
+          </Text>
+
+          <TouchableOpacity
+            style={styles.retryScheduleButton}
+            onPress={handleRetrySchedules}
+          >
+            <Text style={styles.retryScheduleText}>
+              Retry
+            </Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    if (tutorFlexibleHours.length === 0) {
+      return (
+        <Text style={styles.noScheduleText}>
+          This tutor has not set any flexible hours yet.
+        </Text>
+      );
+    }
+
+    if (availableSchedules.length === 0) {
+      return (
+        <Text style={styles.noScheduleText}>
+          All flexible hours for this tutor are currently booked.
+        </Text>
+      );
+    }
+
+    return (
+      <View style={styles.scheduleContainer}>
+        {availableSchedules.map((slot) => (
+          <TouchableOpacity
+            key={`${slot.startTime}-${slot.endTime}`}
+            style={[
+              styles.scheduleButton,
+              preferredSchedule === slot.label &&
+                styles.selectedScheduleButton,
+            ]}
+            onPress={() => setPreferredSchedule(slot.label)}
+          >
+            <Text
+              style={[
+                styles.scheduleButtonText,
+                preferredSchedule === slot.label &&
+                  styles.selectedScheduleButtonText,
+              ]}
+            >
+              {slot.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
+  };
+
+  // ------------------------------------------------
   // SCREEN UI
   // ------------------------------------------------
 
@@ -847,7 +1129,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
 
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
           style={styles.backButton}
         >
           <Text style={styles.backText}>‹</Text>
@@ -869,7 +1151,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
             styles.tabButton,
             activeTab === 'find' && styles.activeTab,
           ]}
-          onPress={() => setActiveTab('find')}
+          onPress={handleSelectFindTab}
         >
           <Text
             style={[
@@ -886,10 +1168,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
             styles.tabButton,
             activeTab === 'sent' && styles.activeTab,
           ]}
-          onPress={() => {
-            setActiveTab('sent');
-            fetchSentRequests();
-          }}
+          onPress={handleSelectSentTab}
         >
           <Text
             style={[
@@ -916,113 +1195,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
               onRefresh={onRefresh}
             />
           }
-          ListHeaderComponent={
-            <>
-              <View style={styles.studentCard}>
-                <Text style={styles.sectionTitle}>
-                  Selected Student
-                </Text>
-
-                <Text style={styles.studentInfo}>
-                  Student: {studentName}
-                </Text>
-
-                <Text style={styles.studentInfo}>
-                  Student ID: {studentId || 'Not received'}
-                </Text>
-
-                <Text style={styles.studentInfo}>
-                  Class: {className}
-                </Text>
-
-                <Text style={styles.studentInfo}>
-                  Class ID: {classId || 'Not received'}
-                </Text>
-
-                <Text style={styles.helperText}>
-                  Subjects are loaded using the student's class.
-                  Tutors are loaded using the selected class and subject.
-                </Text>
-              </View>
-
-              <View style={styles.sectionCard}>
-                <Text style={styles.sectionTitle}>
-                  Select Subject
-                </Text>
-
-                {loadingSubjects ? (
-                  <ActivityIndicator
-                    size="small"
-                    color="#173B68"
-                  />
-                ) : subjects.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    No subjects found for this class.
-                  </Text>
-                ) : (
-                  <View style={styles.subjectContainer}>
-                    {subjects.map((subject) => (
-                      <TouchableOpacity
-                        key={String(subject.sid)}
-                        style={[
-                          styles.subjectButton,
-                          selectedSubject?.sid === subject.sid &&
-                            styles.selectedSubjectButton,
-                        ]}
-                        onPress={() => handleSubjectSelect(subject)}
-                      >
-                        <Text
-                          style={[
-                            styles.subjectText,
-                            selectedSubject?.sid === subject.sid &&
-                              styles.selectedSubjectText,
-                          ]}
-                        >
-                          {subject.sname}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.sectionCard}>
-                <Text style={styles.sectionTitle}>
-                  Available Tutors
-                </Text>
-
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Search tutor by name, email or qualification"
-                  placeholderTextColor="#888"
-                  value={searchText}
-                  onChangeText={setSearchText}
-                />
-
-                {loadingTutors && (
-                  <ActivityIndicator
-                    size="large"
-                    color="#173B68"
-                    style={styles.loader}
-                  />
-                )}
-
-                {!loadingTutors && tutors.length === 0 && (
-                  <Text style={styles.emptyText}>
-                    No tutors are available for this class and subject.
-                  </Text>
-                )}
-
-                {!loadingTutors &&
-                  tutors.length > 0 &&
-                  filteredTutors.length === 0 && (
-                    <Text style={styles.emptyText}>
-                      No tutors match your search.
-                    </Text>
-                  )}
-              </View>
-            </>
-          }
+          ListHeaderComponent={renderFindHeader}
         />
       ) : (
         <FlatList
@@ -1038,19 +1211,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
               onRefresh={onRefresh}
             />
           }
-          ListEmptyComponent={
-            loadingRequests ? (
-              <ActivityIndicator
-                size="large"
-                color="#173B68"
-                style={styles.loader}
-              />
-            ) : (
-              <Text style={styles.emptyText}>
-                You have not sent any tutor requests yet.
-              </Text>
-            )
-          }
+          ListEmptyComponent={renderSentEmpty}
         />
       )}
 
@@ -1060,7 +1221,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
         visible={requestModalVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => setRequestModalVisible(false)}
+        onRequestClose={handleCloseRequestModal}
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
@@ -1111,83 +1272,17 @@ const SelectTutorScreen = ({ navigation, route }) => {
                 Tutor Flexible Hours
               </Text>
 
-              {loadingSchedules ? (
-                <View style={styles.scheduleLoading}>
-                  <ActivityIndicator
-                    size="small"
-                    color="#173B68"
-                  />
-                  <Text style={styles.scheduleLoadingText}>
-                    Loading flexible hours...
-                  </Text>
-                </View>
-              ) : scheduleError ? (
-                <View>
-                  <Text style={styles.noScheduleText}>
-                    Unable to load flexible hours.
-                  </Text>
-
-                  <TouchableOpacity
-                    style={styles.retryScheduleButton}
-                    onPress={() => fetchBookedSchedules(selectedTutor?.tuid)}
-                  >
-                    <Text style={styles.retryScheduleText}>
-                      Retry
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : tutorFlexibleHours.length === 0 ? (
-                <Text style={styles.noScheduleText}>
-                  This tutor has not set any flexible hours yet.
-                </Text>
-              ) : availableSchedules.length === 0 ? (
-                <Text style={styles.noScheduleText}>
-                  All flexible hours for this tutor are currently booked.
-                </Text>
-              ) : (
-                <View style={styles.scheduleContainer}>
-                  {availableSchedules.map((slot) => (
-                    <TouchableOpacity
-                      key={`${slot.startTime}-${slot.endTime}`}
-                      style={[
-                        styles.scheduleButton,
-                        preferredSchedule === slot.label &&
-                          styles.selectedScheduleButton,
-                      ]}
-                      onPress={() => setPreferredSchedule(slot.label)}
-                    >
-                      <Text
-                        style={[
-                          styles.scheduleButtonText,
-                          preferredSchedule === slot.label &&
-                            styles.selectedScheduleButtonText,
-                        ]}
-                      >
-                        {slot.label}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
+              {renderScheduleSection()}
 
               {/* SEND REQUEST BUTTON */}
 
               <TouchableOpacity
                 style={[
                   styles.submitButton,
-                  (sendingRequest ||
-                    loadingSchedules ||
-                    scheduleError ||
-                    availableSchedules.length === 0) &&
-                    styles.disabledButton,
+                  isSubmitDisabled && styles.disabledButton,
                 ]}
                 onPress={handleSendRequest}
-                disabled={
-                  sendingRequest ||
-                  loadingSchedules ||
-                  scheduleError ||
-                  availableSchedules.length === 0
-                }
+                disabled={isSubmitDisabled}
               >
                 {sendingRequest ? (
                   <ActivityIndicator color="#FFFFFF" />
@@ -1200,7 +1295,7 @@ const SelectTutorScreen = ({ navigation, route }) => {
 
               <TouchableOpacity
                 style={styles.cancelButton}
-                onPress={() => setRequestModalVisible(false)}
+                onPress={handleCloseRequestModal}
                 disabled={sendingRequest}
               >
                 <Text style={styles.cancelButtonText}>

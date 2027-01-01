@@ -31,9 +31,24 @@ const FILTER_TABS = [
   { key: 'rejected', label: 'Declined' },
 ];
 
+// Helper functions
+// Returns the first value that is not null or undefined (keeps 0 and '').
+function firstDefined(values, fallback) {
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== null && values[i] !== undefined) {
+      return values[i];
+    }
+  }
+  return fallback;
+}
+
+function hasKey(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
 /* Normalizes backend status variants to pending / accepted / rejected. */
 const normalizeStatus = (value) => {
-  const raw = String(value ?? 'pending').toLowerCase().trim();
+  const raw = String(firstDefined([value], 'pending')).toLowerCase().trim();
   if (raw === 'declined' || raw === 'rejected' || raw === 'cancelled' || raw === 'canceled') {
     return 'rejected';
   }
@@ -49,62 +64,82 @@ const formatDate = (value) => {
 
 /* Accepts camelCase or PascalCase keys from Parent_tutor_requestDto. */
 const mapRequest = (r) => {
-  const sid = r.sid ?? r.Sid ?? r.stid ?? r.Stid;
-  const cid = r.cid ?? r.Cid;
-  const createdAt = r.createdAt ?? r.CreatedAt;
-  const startTime = r.startTime ?? r.StartTime;
-  const endTime = r.endTime ?? r.EndTime;
+  const sid = firstDefined([r.sid, r.Sid, r.stid, r.Stid], undefined);
+  const cid = firstDefined([r.cid, r.Cid], undefined);
+  const createdAt = firstDefined([r.createdAt, r.CreatedAt], undefined);
+  const startTime = firstDefined([r.startTime, r.StartTime], undefined);
+  const endTime = firstDefined([r.endTime, r.EndTime], undefined);
   const slotLabel = startTime && endTime ? formatSlotLabel(startTime, endTime) : '';
+  const defaultClassName = cid ? `Class ${cid}` : 'Class';
+
   return {
-    id: String(r.id ?? r.Id),
+    id: String(firstDefined([r.id, r.Id], undefined)),
     studentId: sid,
-    studentName:
-      r.studentName ?? r.StudentName ?? r.stname ?? r.Stname ?? `Student #${sid}`,
-    className:
-      r.className ?? r.ClassName ?? r.classname ?? r.Classname ?? (cid ? `Class ${cid}` : 'Class'),
-    parentId: r.parentId ?? r.ParentId ?? r.pid ?? r.Pid ?? null,
-    parentName: r.parentName ?? r.ParentName ?? 'Parent',
-    parentPhone: r.parentPhone ?? r.ParentPhone ?? '',
-    subject:
-      r.subjectName ?? r.SubjectName ?? r.subname ?? r.Subname ?? 'Course Tuition',
-    message: r.message ?? r.Message ?? '',
-    schedule: r.schedule ?? r.Schedule ?? slotLabel,
-    fee: r.fee ?? r.Fee ?? '',
-    status: normalizeStatus(r.status ?? r.Status),
+    studentName: firstDefined(
+      [r.studentName, r.StudentName, r.stname, r.Stname],
+      `Student #${sid}`
+    ),
+    className: firstDefined(
+      [r.className, r.ClassName, r.classname, r.Classname],
+      defaultClassName
+    ),
+    parentId: firstDefined([r.parentId, r.ParentId, r.pid, r.Pid], null),
+    parentName: firstDefined([r.parentName, r.ParentName], 'Parent'),
+    parentPhone: firstDefined([r.parentPhone, r.ParentPhone], ''),
+    subject: firstDefined(
+      [r.subjectName, r.SubjectName, r.subname, r.Subname],
+      'Course Tuition'
+    ),
+    message: firstDefined([r.message, r.Message], ''),
+    schedule: firstDefined([r.schedule, r.Schedule], slotLabel),
+    fee: firstDefined([r.fee, r.Fee], ''),
+    status: normalizeStatus(firstDefined([r.status, r.Status], undefined)),
     date: formatDate(createdAt),
   };
 };
 
 /* Flat requests -> parent -> students -> requests */
 const groupByParent = (requests) => {
-  const parents = new Map();
-  requests.forEach((req) => {
+  const parentsByKey = {};
+  const studentLookupsByParent = {};
+  const parentList = [];
+
+  for (let i = 0; i < requests.length; i++) {
+    const req = requests[i];
     const parentKey =
       req.parentId != null ? `id:${req.parentId}` : `${req.parentName}|${req.parentPhone}`;
-    if (!parents.has(parentKey)) {
-      parents.set(parentKey, {
+
+    if (!hasKey(parentsByKey, parentKey)) {
+      const parentObj = {
         id: parentKey,
         name: req.parentName,
         phone: req.parentPhone,
-        students: new Map(),
-      });
+        students: [],
+      };
+      parentsByKey[parentKey] = parentObj;
+      studentLookupsByParent[parentKey] = {};
+      parentList.push(parentObj);
     }
-    const parent = parents.get(parentKey);
-    const studentKey = String(req.studentId ?? req.studentName);
-    if (!parent.students.has(studentKey)) {
-      parent.students.set(studentKey, {
+
+    const parent = parentsByKey[parentKey];
+    const studentsByKey = studentLookupsByParent[parentKey];
+    const studentKey = String(firstDefined([req.studentId, req.studentName], ''));
+
+    if (!hasKey(studentsByKey, studentKey)) {
+      const studentObj = {
         id: studentKey,
         name: req.studentName,
         className: req.className,
         requests: [],
-      });
+      };
+      studentsByKey[studentKey] = studentObj;
+      parent.students.push(studentObj);
     }
-    parent.students.get(studentKey).requests.push(req);
-  });
-  return Array.from(parents.values()).map((p) => ({
-    ...p,
-    students: Array.from(p.students.values()),
-  }));
+
+    studentsByKey[studentKey].requests.push(req);
+  }
+
+  return parentList;
 };
 
 function StatusBadge({ status }) {
@@ -117,6 +152,18 @@ function StatusBadge({ status }) {
 }
 
 function RequestRow({ request, busy, onDecide, onRemove }) {
+  function handleReject() {
+    onDecide(request, 'rejected');
+  }
+
+  function handleAccept() {
+    onDecide(request, 'accepted');
+  }
+
+  function handleRemove() {
+    onRemove(request);
+  }
+
   return (
     <View style={styles.requestRow}>
       <View style={styles.requestTop}>
@@ -140,7 +187,7 @@ function RequestRow({ request, busy, onDecide, onRemove }) {
                 accessibilityRole="button"
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 style={[styles.actionButton, styles.rejectButton]}
-                onPress={() => onDecide(request, 'rejected')}
+                onPress={handleReject}
               >
                 <Text style={styles.rejectText}>Reject</Text>
               </TouchableOpacity>
@@ -148,7 +195,7 @@ function RequestRow({ request, busy, onDecide, onRemove }) {
                 accessibilityRole="button"
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 style={[styles.actionButton, styles.acceptButton]}
-                onPress={() => onDecide(request, 'accepted')}
+                onPress={handleAccept}
               >
                 <Text style={styles.acceptText}>Accept</Text>
               </TouchableOpacity>
@@ -166,7 +213,7 @@ function RequestRow({ request, busy, onDecide, onRemove }) {
               accessibilityRole="button"
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={[styles.actionButton, styles.rejectButton]}
-              onPress={() => onRemove(request)}
+              onPress={handleRemove}
             >
               <Text style={styles.rejectText}>Remove Parent</Text>
             </TouchableOpacity>
@@ -178,10 +225,15 @@ function RequestRow({ request, busy, onDecide, onRemove }) {
 }
 
 function ParentCard({ parent, expanded, onToggle, updatingId, onDecide, onRemove }) {
-  const pendingCount = parent.students.reduce(
-    (sum, s) => sum + s.requests.filter((r) => r.status === 'pending').length,
-    0
-  );
+  let pendingCount = 0;
+  for (let i = 0; i < parent.students.length; i++) {
+    const studentRequests = parent.students[i].requests;
+    for (let j = 0; j < studentRequests.length; j++) {
+      if (studentRequests[j].status === 'pending') {
+        pendingCount += 1;
+      }
+    }
+  }
 
   return (
     <View style={styles.card}>
@@ -233,17 +285,22 @@ function ParentCard({ parent, expanded, onToggle, updatingId, onDecide, onRemove
 }
 
 export default function ParentRequests({ navigation, route }) {
+  // Tutor info from navigation params
   const tutor = route?.params?.tutor || {};
-  const tuid = Number(tutor.id ?? tutor.tuid ?? 0);
+  const tuid = Number(firstDefined([tutor.id, tutor.tuid], 0));
 
+  // State variables
   const [requests, setRequests] = useState([]);
   const [filter, setFilter] = useState('all');
   const [expandedId, setExpandedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [updatingId, setUpdatingId] = useState(null);
+  // Remembers whether we already auto-expanded the first parent card (without causing a re-render).
   const didAutoExpand = useRef(false);
 
+  // Load data from backend
+  // Kept in useCallback because it is used in the useEffect dependency array below.
   const loadRequests = useCallback(async () => {
     if (!tuid) {
       setRequests([]);
@@ -251,11 +308,12 @@ export default function ParentRequests({ navigation, route }) {
     }
     try {
       const res = await getParentRequests(tuid);
-      const rows = Array.isArray(res.data)
-        ? res.data
-        : Array.isArray(res.data?.data)
-          ? res.data.data
-          : [];
+      let rows = [];
+      if (Array.isArray(res.data)) {
+        rows = res.data;
+      } else if (Array.isArray(res.data?.data)) {
+        rows = res.data.data;
+      }
       setRequests(rows.map(mapRequest));
     } catch (error) {
       Alert.alert(
@@ -281,11 +339,13 @@ export default function ParentRequests({ navigation, route }) {
     setRefreshing(false);
   };
 
+  // Kept in useMemo because parents below depends on filteredRequests.
   const filteredRequests = useMemo(() => {
     if (filter === 'all') return requests;
     return requests.filter((r) => r.status === filter);
   }, [requests, filter]);
 
+  // Kept in useMemo because it is listed in the auto-expand useEffect dependency array.
   const parents = useMemo(() => groupByParent(filteredRequests), [filteredRequests]);
 
   useEffect(() => {
@@ -295,6 +355,7 @@ export default function ParentRequests({ navigation, route }) {
     }
   }, [parents]);
 
+  // Button handlers
   const applyDecision = async (request, status) => {
     const numId = Number(request.id);
     if (!numId) {
@@ -344,6 +405,24 @@ export default function ParentRequests({ navigation, route }) {
     );
   };
 
+  const executeRemoveAccepted = async (request, numId) => {
+    setUpdatingId(request.id);
+    try {
+      await deleteParentRequest(numId);
+      setRequests((current) => current.filter((r) => r.id !== request.id));
+      Alert.alert('Removed', 'Parent request removed and diary access revoked.');
+    } catch (error) {
+      const data = error?.response?.data;
+      const serverMessage = typeof data === 'string' ? data : data?.message;
+      Alert.alert(
+        'Could not remove',
+        serverMessage || 'Please try again when connected to the server.'
+      );
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const removeAccepted = (request) => {
     const numId = Number(request.id);
     if (!numId) return;
@@ -355,27 +434,67 @@ export default function ParentRequests({ navigation, route }) {
         {
           text: 'Remove',
           style: 'destructive',
-          onPress: async () => {
-            setUpdatingId(request.id);
-            try {
-              await deleteParentRequest(numId);
-              setRequests((current) => current.filter((r) => r.id !== request.id));
-              Alert.alert('Removed', 'Parent request removed and diary access revoked.');
-            } catch (error) {
-              const data = error?.response?.data;
-              const serverMessage = typeof data === 'string' ? data : data?.message;
-              Alert.alert(
-                'Could not remove',
-                serverMessage || 'Please try again when connected to the server.'
-              );
-            } finally {
-              setUpdatingId(null);
-            }
-          },
+          onPress: () => executeRemoveAccepted(request, numId),
         },
       ]
     );
   };
+
+  // Render helpers
+  function countRequestsForTab(tabKey) {
+    if (tabKey === 'all') {
+      return requests.length;
+    }
+    let count = 0;
+    for (let i = 0; i < requests.length; i++) {
+      if (requests[i].status === tabKey) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  function renderFilterTab(tab) {
+    const count = countRequestsForTab(tab.key);
+    const active = filter === tab.key;
+
+    function handleSelectFilter() {
+      setFilter(tab.key);
+    }
+
+    return (
+      <TouchableOpacity
+        key={tab.key}
+        style={[styles.filterTab, active && styles.filterTabActive]}
+        onPress={handleSelectFilter}
+      >
+        <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>
+          {tab.label} ({count})
+        </Text>
+      </TouchableOpacity>
+    );
+  }
+
+  function renderParentCard({ item }) {
+    function handleToggle() {
+      setExpandedId((cur) => (cur === item.id ? null : item.id));
+    }
+
+    return (
+      <ParentCard
+        parent={item}
+        expanded={expandedId === item.id}
+        onToggle={handleToggle}
+        updatingId={updatingId}
+        onDecide={decide}
+        onRemove={removeAccepted}
+      />
+    );
+  }
+
+  function handleGoBack() {
+    navigation.goBack();
+  }
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -384,7 +503,7 @@ export default function ParentRequests({ navigation, route }) {
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
           style={styles.backButton}
         >
           <Text style={styles.backButtonText}>‹</Text>
@@ -393,26 +512,7 @@ export default function ParentRequests({ navigation, route }) {
         <View style={styles.headerSpacer} />
       </View>
 
-      <View style={styles.filterRow}>
-        {FILTER_TABS.map((t) => {
-          const count =
-            t.key === 'all'
-              ? requests.length
-              : requests.filter((r) => r.status === t.key).length;
-          const active = filter === t.key;
-          return (
-            <TouchableOpacity
-              key={t.key}
-              style={[styles.filterTab, active && styles.filterTabActive]}
-              onPress={() => setFilter(t.key)}
-            >
-              <Text style={[styles.filterTabText, active && styles.filterTabTextActive]}>
-                {t.label} ({count})
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <View style={styles.filterRow}>{FILTER_TABS.map(renderFilterTab)}</View>
 
       {loading ? (
         <View style={styles.loadingRow}>
@@ -434,16 +534,7 @@ export default function ParentRequests({ navigation, route }) {
           ListEmptyComponent={
             <Text style={styles.helperText}>No {filter === 'all' ? '' : `${filter} `}parent requests found.</Text>
           }
-          renderItem={({ item }) => (
-            <ParentCard
-              parent={item}
-              expanded={expandedId === item.id}
-              onToggle={() => setExpandedId((cur) => (cur === item.id ? null : item.id))}
-              updatingId={updatingId}
-              onDecide={decide}
-              onRemove={removeAccepted}
-            />
-          )}
+          renderItem={renderParentCard}
         />
       )}
     </SafeAreaView>

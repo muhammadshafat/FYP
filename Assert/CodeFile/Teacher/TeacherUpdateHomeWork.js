@@ -15,42 +15,78 @@ const CLASSES = ['Grade 6-A', 'Grade 6-B', 'Grade 6-C', 'Grade 7-A'];
 const SUBJECTS = ['Mathematics', 'Science', 'English', 'Urdu', 'Islamiyat'];
 
 // ── Picker Modal ─────────────────────────────────────────────
-const PickerModal = ({ visible, items, selected, onSelect, onClose, title }) => (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={onClose}>
-            <View style={styles.modalSheet}>
-                <View style={styles.modalHandle} />
-                <Text style={styles.modalTitle}>{title}</Text>
-                <FlatList
-                    data={items}
-                    keyExtractor={(item) => item}
-                    showsVerticalScrollIndicator={false}
-                    renderItem={({ item }) => (
-                        <TouchableOpacity
-                            style={[styles.modalItem, item === selected && styles.modalItemActive]}
-                            onPress={() => onSelect(item)}
-                            activeOpacity={0.7}
-                        >
-                            <Text style={[styles.modalItemText, item === selected && styles.modalItemTextActive]}>
-                                {item}
-                            </Text>
-                            {item === selected && <Text style={styles.modalItemCheck}>✓</Text>}
-                        </TouchableOpacity>
-                    )}
-                />
-            </View>
+const PickerModal = ({ visible, items, selected, onSelect, onClose, title }) => {
+    const renderOptionItem = ({ item }) => (
+        <TouchableOpacity
+            style={[styles.modalItem, item === selected && styles.modalItemActive]}
+            onPress={() => onSelect(item)}
+            activeOpacity={0.7}
+        >
+            <Text style={[styles.modalItemText, item === selected && styles.modalItemTextActive]}>
+                {item}
+            </Text>
+            {item === selected && <Text style={styles.modalItemCheck}>✓</Text>}
         </TouchableOpacity>
-    </Modal>
-);
+    );
+
+    return (
+        <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+            <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={onClose}>
+                <View style={styles.modalSheet}>
+                    <View style={styles.modalHandle} />
+                    <Text style={styles.modalTitle}>{title}</Text>
+                    <FlatList
+                        data={items}
+                        keyExtractor={(item) => item}
+                        showsVerticalScrollIndicator={false}
+                        renderItem={renderOptionItem}
+                    />
+                </View>
+            </TouchableOpacity>
+        </Modal>
+    );
+};
 
 // ── Main Screen ──────────────────────────────────────────────
 const UpdateHomework = ({ navigation }) => {
+    // State variables
     const [selectedClass, setSelectedClass] = useState('Grade 6-A');
     const [selectedSubject, setSelectedSubject] = useState('Mathematics');
     const [description, setDescription] = useState('Chapter 4.Ex#4.3(Q#1 to Q#8) test.');
     const [classModal, setClassModal] = useState(false);
     const [subjectModal, setSubjectModal] = useState(false);
     const [success, setSuccess] = useState(false);
+
+    // Button handlers
+    const handleGoBack = () => {
+        if (navigation) navigation.goBack();
+    };
+
+    const handleOpenClassModal = () => {
+        setClassModal(true);
+    };
+
+    const handleCloseClassModal = () => {
+        setClassModal(false);
+    };
+
+    const handleSelectClass = (val) => {
+        setSelectedClass(val);
+        setClassModal(false);
+    };
+
+    const handleOpenSubjectModal = () => {
+        setSubjectModal(true);
+    };
+
+    const handleCloseSubjectModal = () => {
+        setSubjectModal(false);
+    };
+
+    const handleSelectSubject = (val) => {
+        setSelectedSubject(val);
+        setSubjectModal(false);
+    };
 
     const handleUpdate = () => {
         if (!description.trim()) return;
@@ -74,7 +110,7 @@ const UpdateHomework = ({ navigation }) => {
             <View style={styles.header}>
                 <TouchableOpacity
                     style={styles.backBtn}
-                    onPress={() => navigation && navigation.goBack()}
+                    onPress={handleGoBack}
                     activeOpacity={0.7}
                 >
                     <Text style={styles.backArrow}>‹</Text>
@@ -105,7 +141,7 @@ const UpdateHomework = ({ navigation }) => {
                     <Text style={styles.fieldLabel}>Select Class</Text>
                     <TouchableOpacity
                         style={styles.dropdownBtn}
-                        onPress={() => setClassModal(true)}
+                        onPress={handleOpenClassModal}
                         activeOpacity={0.75}
                     >
                         <Text style={styles.dropdownText}>{selectedClass}</Text>
@@ -118,7 +154,7 @@ const UpdateHomework = ({ navigation }) => {
                     <Text style={styles.fieldLabel}>Select Subject</Text>
                     <TouchableOpacity
                         style={styles.dropdownBtn}
-                        onPress={() => setSubjectModal(true)}
+                        onPress={handleOpenSubjectModal}
                         activeOpacity={0.75}
                     >
                         <Text style={styles.dropdownText}>{selectedSubject}</Text>
@@ -163,16 +199,16 @@ const UpdateHomework = ({ navigation }) => {
                 items={CLASSES}
                 selected={selectedClass}
                 title="Select Class"
-                onSelect={(val) => { setSelectedClass(val); setClassModal(false); }}
-                onClose={() => setClassModal(false)}
+                onSelect={handleSelectClass}
+                onClose={handleCloseClassModal}
             />
             <PickerModal
                 visible={subjectModal}
                 items={SUBJECTS}
                 selected={selectedSubject}
                 title="Select Subject"
-                onSelect={(val) => { setSelectedSubject(val); setSubjectModal(false); }}
-                onClose={() => setSubjectModal(false)}
+                onSelect={handleSelectSubject}
+                onClose={handleCloseSubjectModal}
             />
         </SafeAreaView>
     );

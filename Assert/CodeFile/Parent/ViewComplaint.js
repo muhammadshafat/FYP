@@ -16,6 +16,16 @@ import StudentAvatar from '../StudentAvatar';
 
 const FILTER_TABS = ['All', 'Pending', 'Resolved'];
 
+// Helper: returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i++) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
 const getField = (obj, ...keys) => {
     for (const k of keys) {
         if (obj?.[k] !== undefined && obj?.[k] !== null && obj?.[k] !== '') {
@@ -33,16 +43,20 @@ const formatDate = (raw) => {
 };
 
 export default function ViewComplaintScreen({ navigation, route }) {
+    // Route parameters
     const parent = route?.params?.parent || {};
     const child = route?.params?.child || {};
-    const pid = String(parent?.pid ?? child?.pid ?? '').trim();
-    const sid = Number(child?.sid ?? child?.Sid ?? 0) || null;
+    const pid = String(firstDefined([parent?.pid, child?.pid], '')).trim();
+    const sid = Number(firstDefined([child?.sid, child?.Sid], 0)) || null;
 
+    // State variables
     const [filterTab, setFilterTab] = useState('All');
     const [complaints, setComplaints] = useState([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
+    // Load data from backend
+    // Keep useCallback because loadComplaints is used in useFocusEffect's dependency array
     const loadComplaints = useCallback(async (showLoader = true) => {
         if (!pid) {
             setComplaints([]);
@@ -64,23 +78,49 @@ export default function ViewComplaintScreen({ navigation, route }) {
         }
     }, [pid, sid]);
 
+    // Keep useCallback because useFocusEffect requires a memoized callback to avoid infinite loops
     useFocusEffect(
         useCallback(() => {
             loadComplaints();
         }, [loadComplaints])
     );
 
+    // Button handlers
+    const handleGoBack = () => {
+        navigation?.goBack();
+    };
+
+    const handleOpenNewComplaint = () => {
+        navigation?.navigate('entercomplaint', { parent, child });
+    };
+
     const onRefresh = () => {
         setRefreshing(true);
         loadComplaints(false);
     };
 
+    const getComplaintKey = (item, idx) => {
+        return String(firstDefined([item.cid, item.Cid], idx));
+    };
+
+    // Filter complaints by selected tab
     const filtered = complaints.filter((item) => {
         if (filterTab === 'All') return true;
         const st = String(getField(item, 'status', 'Status') || 'Pending').toLowerCase();
         return st === filterTab.toLowerCase();
     });
 
+    // Empty list view
+    const renderEmpty = () => (
+        <View style={styles.center}>
+            <Text style={styles.emptyTitle}>No complaints found</Text>
+            <Text style={styles.emptyText}>
+                Tap the + button below to submit a new complaint.
+            </Text>
+        </View>
+    );
+
+    // Render one complaint card
     const renderItem = ({ item }) => {
         const cid = getField(item, 'cid', 'Cid');
         const status = String(getField(item, 'status', 'Status') || 'Pending');
@@ -154,7 +194,7 @@ export default function ViewComplaintScreen({ navigation, route }) {
             <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backArrow}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Complaint Status</Text>
@@ -185,26 +225,19 @@ export default function ViewComplaintScreen({ navigation, route }) {
             ) : (
                 <FlatList
                     data={filtered}
-                    keyExtractor={(item, idx) => String(item.cid ?? item.Cid ?? idx)}
+                    keyExtractor={getComplaintKey}
                     renderItem={renderItem}
                     contentContainerStyle={styles.list}
                     refreshControl={
                         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#2979FF']} />
                     }
-                    ListEmptyComponent={
-                        <View style={styles.center}>
-                            <Text style={styles.emptyTitle}>No complaints found</Text>
-                            <Text style={styles.emptyText}>
-                                Tap the + button below to submit a new complaint.
-                            </Text>
-                        </View>
-                    }
+                    ListEmptyComponent={renderEmpty}
                 />
             )}
 
             <TouchableOpacity
                 style={styles.fab}
-                onPress={() => navigation?.navigate('entercomplaint', { parent, child })}
+                onPress={handleOpenNewComplaint}
                 activeOpacity={0.85}
             >
                 <Text style={styles.fabText}>+</Text>

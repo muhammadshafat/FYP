@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -20,14 +20,28 @@ import {
 } from '../../services/api';
 import { PRINCIPAL_COLORS, extractApiError, toList } from './principalHelpers';
 
-const normalizeParent = (p) => ({
-    pid: String(p?.pid ?? p?.Pid ?? '').trim(),
-    pname: String(p?.pname ?? p?.Pname ?? p?.name ?? '').trim(),
-    email: String(p?.email ?? p?.Email ?? '').trim(),
-    phoneno: String(p?.phoneno ?? p?.Phoneno ?? '').trim(),
-});
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
+function normalizeParent(p) {
+    return {
+        pid: String(firstDefined([p?.pid, p?.Pid], '')).trim(),
+        pname: String(firstDefined([p?.pname, p?.Pname, p?.name], '')).trim(),
+        email: String(firstDefined([p?.email, p?.Email], '')).trim(),
+        phoneno: String(firstDefined([p?.phoneno, p?.Phoneno], '')).trim(),
+    };
+}
 
 export default function ParentRegisterScreen({ navigation }) {
+    // ─── State variables ──────────────────────────────────────────────────────
     const [mode, setMode] = useState('form'); // 'form' | 'list'
     const [parents, setParents] = useState([]);
     const [loadingData, setLoadingData] = useState(true);
@@ -45,13 +59,26 @@ export default function ParentRegisterScreen({ navigation }) {
 
     const isEditing = editingParent !== null;
 
+    // ─── Load data from backend ───────────────────────────────────────────────
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadParents = useCallback(async (isRefresh = false) => {
         try {
-            if (isRefresh) setRefreshing(true);
-            else setLoadingData(true);
+            if (isRefresh) {
+                setRefreshing(true);
+            } else {
+                setLoadingData(true);
+            }
 
             const res = await getAllParents();
-            setParents(toList(res).map(normalizeParent).filter((p) => p.pid !== ''));
+            const rawList = toList(res);
+            const cleanedParents = [];
+            for (let i = 0; i < rawList.length; i += 1) {
+                const parent = normalizeParent(rawList[i]);
+                if (parent.pid !== '') {
+                    cleanedParents.push(parent);
+                }
+            }
+            setParents(cleanedParents);
         } catch (error) {
             Alert.alert('Error', extractApiError(error, 'Could not load parents.'));
         } finally {
@@ -64,9 +91,12 @@ export default function ParentRegisterScreen({ navigation }) {
         loadParents();
     }, [loadParents]);
 
-    const filteredParents = useMemo(() => {
+    // ─── Search filter ────────────────────────────────────────────────────────
+    function getFilteredParents() {
         const q = searchQuery.trim().toLowerCase();
-        if (!q) return parents;
+        if (!q) {
+            return parents;
+        }
         return parents.filter(
             (p) =>
                 p.pname.toLowerCase().includes(q) ||
@@ -74,18 +104,37 @@ export default function ParentRegisterScreen({ navigation }) {
                 p.email.toLowerCase().includes(q) ||
                 p.phoneno.toLowerCase().includes(q)
         );
-    }, [parents, searchQuery]);
+    }
 
-    const resetForm = () => {
+    const filteredParents = getFilteredParents();
+
+    // ─── Form & button handlers ───────────────────────────────────────────────
+    function handleGoBack() {
+        navigation?.goBack?.();
+    }
+
+    function handleSelectFormTab() {
+        setMode('form');
+    }
+
+    function handleSelectListTab() {
+        setMode('list');
+    }
+
+    function handleRefresh() {
+        loadParents(true);
+    }
+
+    function resetForm() {
         setEditingParent(null);
         setPid('');
         setPname('');
         setEmail('');
         setPhoneno('');
         setPassword('');
-    };
+    }
 
-    const startEdit = (parent) => {
+    function startEdit(parent) {
         setEditingParent(parent);
         setPid(parent.pid);
         setPname(parent.pname);
@@ -93,9 +142,9 @@ export default function ParentRegisterScreen({ navigation }) {
         setPhoneno(parent.phoneno);
         setPassword('');
         setMode('form');
-    };
+    }
 
-    const validateForm = () => {
+    function validateForm() {
         if (!pid.trim() || !/^\d+$/.test(pid.trim())) {
             Alert.alert('Validation Error', 'Parent ID (CNIC) must contain numbers only.');
             return false;
@@ -121,9 +170,9 @@ export default function ParentRegisterScreen({ navigation }) {
             return false;
         }
         return true;
-    };
+    }
 
-    const handleSave = async () => {
+    async function handleSave() {
         if (!validateForm()) return;
 
         setSaving(true);
@@ -155,9 +204,9 @@ export default function ParentRegisterScreen({ navigation }) {
         } finally {
             setSaving(false);
         }
-    };
+    }
 
-    const handleDelete = (parent) => {
+    function handleDelete(parent) {
         Alert.alert(
             'Delete Parent',
             `Are you sure you want to delete "${parent.pname}" (${parent.pid})?`,
@@ -185,22 +234,54 @@ export default function ParentRegisterScreen({ navigation }) {
                 },
             ]
         );
-    };
+    }
+
+    // ─── Render helpers ───────────────────────────────────────────────────────
+    function renderParentItem({ item }) {
+        return (
+            <View style={styles.card}>
+                <View style={styles.cardInfo}>
+                    <Text style={styles.cardTitle}>{item.pname}</Text>
+                    <Text style={styles.cardBadge}>CNIC: {item.pid}</Text>
+                    <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
+                    {item.phoneno ? (
+                        <Text style={styles.cardSub}>{item.phoneno}</Text>
+                    ) : null}
+                </View>
+                <View style={styles.cardActions}>
+                    <TouchableOpacity
+                        style={styles.editBtn}
+                        onPress={() => startEdit(item)}
+                    >
+                        <Text style={styles.editBtnText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={() => handleDelete(item)}
+                    >
+                        <Text style={styles.deleteBtnText}>Delete</Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        );
+    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+            {/* Header */}
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => navigation?.goBack?.()} style={styles.backBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
                     <Text style={styles.backArrow}>←</Text>
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Manage Parents</Text>
                 <View style={styles.headerSpacer} />
             </View>
 
+            {/* Tabs */}
             <View style={styles.tabRow}>
                 <TouchableOpacity
                     style={[styles.tabBtn, mode === 'form' && styles.tabBtnActive]}
-                    onPress={() => setMode('form')}
+                    onPress={handleSelectFormTab}
                 >
                     <Text style={[styles.tabText, mode === 'form' && styles.tabTextActive]}>
                         {isEditing ? 'Edit Parent' : '+ Add Parent'}
@@ -208,7 +289,7 @@ export default function ParentRegisterScreen({ navigation }) {
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={[styles.tabBtn, mode === 'list' && styles.tabBtnActive]}
-                    onPress={() => setMode('list')}
+                    onPress={handleSelectListTab}
                 >
                     <Text style={[styles.tabText, mode === 'list' && styles.tabTextActive]}>
                         All Parents ({parents.length})
@@ -321,38 +402,13 @@ export default function ParentRegisterScreen({ navigation }) {
                             data={filteredParents}
                             keyExtractor={(item) => item.pid}
                             refreshControl={
-                                <RefreshControl refreshing={refreshing} onRefresh={() => loadParents(true)} />
+                                <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
                             }
                             ListEmptyComponent={
                                 <Text style={styles.emptyText}>No parents found.</Text>
                             }
                             contentContainerStyle={styles.listContent}
-                            renderItem={({ item }) => (
-                                <View style={styles.card}>
-                                    <View style={styles.cardInfo}>
-                                        <Text style={styles.cardTitle}>{item.pname}</Text>
-                                        <Text style={styles.cardBadge}>CNIC: {item.pid}</Text>
-                                        <Text style={styles.cardSub}>{item.email || 'No email'}</Text>
-                                        {item.phoneno ? (
-                                            <Text style={styles.cardSub}>{item.phoneno}</Text>
-                                        ) : null}
-                                    </View>
-                                    <View style={styles.cardActions}>
-                                        <TouchableOpacity
-                                            style={styles.editBtn}
-                                            onPress={() => startEdit(item)}
-                                        >
-                                            <Text style={styles.editBtnText}>Edit</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.deleteBtn}
-                                            onPress={() => handleDelete(item)}
-                                        >
-                                            <Text style={styles.deleteBtnText}>Delete</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-                            )}
+                            renderItem={renderParentItem}
                         />
                     )}
                 </View>

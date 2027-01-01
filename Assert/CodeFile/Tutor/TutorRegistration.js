@@ -21,7 +21,20 @@ export default function TutorRegisterScreen({ navigation }) {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const handleRegister = async () => {
+  function handleGoBack() {
+    navigation.goBack();
+  }
+
+  function toggleShowPassword() {
+    setShowPassword(!showPassword);
+  }
+
+  let passwordToggleText = 'Show';
+  if (showPassword) {
+    passwordToggleText = 'Hide';
+  }
+
+  async function handleRegister() {
     if (!name.trim() || !phoneNumber.trim() || !email.trim() || !password) {
       Alert.alert('Validation Error', 'Please fill in all fields.');
       return;
@@ -54,7 +67,7 @@ export default function TutorRegisterScreen({ navigation }) {
       name: name.trim(),
       phoneNumber: phoneNumber.trim(),
       email: email.trim().toLowerCase(),
-      password,
+      password: password,
     };
 
     try {
@@ -63,7 +76,7 @@ export default function TutorRegisterScreen({ navigation }) {
       await addtutor(payload);
 
       Alert.alert('Success', 'Tutor account created successfully.', [
-        { text: 'OK', onPress: () => navigation.goBack() },
+        { text: 'OK', onPress: handleGoBack },
       ]);
     } catch (error) {
       console.log('Status:', error?.response?.status);
@@ -72,19 +85,30 @@ export default function TutorRegisterScreen({ navigation }) {
         JSON.stringify(error?.response?.data, null, 2)
       );
 
+      // Build the clearest error message returned by the server
       const data = error?.response?.data;
-      const message =
-        data?.message ||
-        (data?.errors && Object.values(data.errors).flat().join('\n')) ||
-        (typeof data === 'string' ? data : null) ||
-        error.message ||
-        'Please try again.';
+      let message = '';
+      if (data && data.message) {
+        message = data.message;
+      } else if (data && data.errors) {
+        message = Object.values(data.errors).flat().join('\n');
+      } else if (typeof data === 'string') {
+        message = data;
+      }
+
+      if (!message) {
+        if (error.message) {
+          message = error.message;
+        } else {
+          message = 'Please try again.';
+        }
+      }
 
       Alert.alert('Registration Failed', message);
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -97,7 +121,7 @@ export default function TutorRegisterScreen({ navigation }) {
       >
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
         >
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
@@ -167,9 +191,9 @@ export default function TutorRegisterScreen({ navigation }) {
               autoCapitalize="none"
               returnKeyType="done"
             />
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
+            <TouchableOpacity onPress={toggleShowPassword}>
               <Text style={styles.showPasswordText}>
-                {showPassword ? 'Hide' : 'Show'}
+                {passwordToggleText}
               </Text>
             </TouchableOpacity>
           </View>
@@ -192,7 +216,7 @@ export default function TutorRegisterScreen({ navigation }) {
         {/* Login Link */}
         <TouchableOpacity
           style={styles.loginLink}
-          onPress={() => navigation.goBack()}
+          onPress={handleGoBack}
         >
           <Text style={styles.loginText}>
             Already have an account? <Text style={styles.loginBold}>Login</Text>

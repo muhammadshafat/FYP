@@ -1,4 +1,3 @@
-
 import React from 'react';
 import {
     View,
@@ -20,30 +19,48 @@ const TEXT_MID = '#5A6478';
 const TEXT_LIGHT = '#9AA3B2';
 const WHITE = '#FFFFFF';
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+// Returns the first value that is not null or undefined (keeps 0 and '')
+function firstDefined(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+        if (values[i] !== null && values[i] !== undefined) {
+            return values[i];
+        }
+    }
+    return fallback;
+}
+
 // ─── Today's Date ─────────────────────────────────────────────────────────────
-const getFormattedDate = () => {
+function getFormattedDate() {
     const now = new Date();
     return now.toLocaleDateString('en-US', {
         weekday: 'long',
         month: 'short',
         day: 'numeric',
     });
-};
+}
 
 // ─── Principal helper ─────────────────────────────────────────────────────────
 // Login can pass the principal under several names, or as the params themselves.
-const getPrincipalFromParams = (params) => {
-    const p = params ?? {};
-    const nested =
-        p.principal ?? p.principalData ?? p.user ?? p.loggedInUser ?? null;
+function getPrincipalFromParams(params) {
+    const p = firstDefined([params], {});
+    const nested = firstDefined(
+        [p.principal, p.principalData, p.user, p.loggedInUser],
+        null
+    );
 
-    if (nested && typeof nested === 'object') return nested;
+    if (nested && typeof nested === 'object') {
+        return nested;
+    }
 
     // Login passed the principal object directly as params, e.g. { pid, pname, email }
-    if (p.pid ?? p.Pid ?? p.principalId ?? p.id) return p;
+    const directId = firstDefined([p.pid, p.Pid, p.principalId, p.id], undefined);
+    if (directId) {
+        return p;
+    }
 
     return {};
-};
+}
 
 // ─── Management Grid Items ────────────────────────────────────────────────────
 const MANAGEMENT_ITEMS = [
@@ -61,18 +78,24 @@ const MANAGEMENT_ITEMS = [
 ];
 
 // ─── Management Card ──────────────────────────────────────────────────────────
-const ManagementCard = ({ item, onPress }) => (
-    <TouchableOpacity
-        style={card.wrapper}
-        onPress={() => onPress(item)}
-        activeOpacity={0.82}
-    >
-        <View style={card.iconBox}>
-            <Text style={card.icon}>{item.icon}</Text>
-        </View>
-        <Text style={card.label}>{item.label}</Text>
-    </TouchableOpacity>
-);
+function ManagementCard({ item, onPress }) {
+    function handlePress() {
+        onPress(item);
+    }
+
+    return (
+        <TouchableOpacity
+            style={card.wrapper}
+            onPress={handlePress}
+            activeOpacity={0.82}
+        >
+            <View style={card.iconBox}>
+                <Text style={card.icon}>{item.icon}</Text>
+            </View>
+            <Text style={card.label}>{item.label}</Text>
+        </TouchableOpacity>
+    );
+}
 
 const card = StyleSheet.create({
     wrapper: {
@@ -113,22 +136,25 @@ const PrincipalDashboardScreen = ({ navigation, route }) => {
     // Principal object coming from Login (contains pid, name, email ...)
     const principal = getPrincipalFromParams(route?.params);
 
-    const principalName =
-        principal.pname ?? principal.Pname ?? principal.name ?? principal.Name ?? '';
+    const principalName = firstDefined(
+        [principal.pname, principal.Pname, principal.name, principal.Name],
+        ''
+    );
 
-    const handleCardPress = (item) => {
+    // ─── Button handlers ──────────────────────────────────────────────────────
+    function handleCardPress(item) {
         // Every management screen receives the principal
         navigation.navigate(item.route, { principal });
-    };
+    }
 
-    const handleLogout = () => {
+    function handleLogout() {
         navigation.reset({
             index: 0,
             routes: [{ name: 'Login' }],
         });
-    };
+    }
 
-    // Rows of 2 (last row centred when it has a single card)
+    // Group items into rows of 2 (last row centred when it has a single card)
     const rows = [];
     for (let i = 0; i < MANAGEMENT_ITEMS.length; i += 2) {
         rows.push(MANAGEMENT_ITEMS.slice(i, i + 2));

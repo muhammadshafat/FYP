@@ -7,22 +7,25 @@ import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { getStudentImageUrl } from '../services/api';
 
-export default function StudentAvatar({
-  picture,
-  name,
-  size = 44,
-  style,
-  backgroundColor = '#DBEAFE',
-  textColor = '#1D4ED8',
-}) {
+export default function StudentAvatar(props) {
+  const picture = props.picture;
+  const name = props.name;
+  const size = props.size || 44;
+  const style = props.style;
+  const backgroundColor = props.backgroundColor || '#DBEAFE';
+  const textColor = props.textColor || '#1D4ED8';
+
+  // Tracks if the image failed to load so we can show the fallback initial circle
   const [failed, setFailed] = useState(false);
   const uri = getStudentImageUrl(picture);
 
-  useEffect(() => {
+  // Reset error state whenever the image URL changes
+  useEffect(function () {
     setFailed(false);
   }, [uri]);
 
-  const initial = String(name || 'S').trim().charAt(0).toUpperCase() || 'S';
+  const trimmedName = String(name || 'S').trim();
+  const initial = trimmedName.charAt(0).toUpperCase() || 'S';
   const dimStyle = {
     width: size,
     height: size,
@@ -32,16 +35,18 @@ export default function StudentAvatar({
   if (uri && !failed) {
     return (
       <Image
-        source={{ uri }}
+        source={{ uri: uri }}
         style={[styles.image, dimStyle, style]}
         resizeMode="cover"
-        onError={() => setFailed(true)}
+        onError={function () {
+          setFailed(true);
+        }}
       />
     );
   }
 
   return (
-    <View style={[styles.fallback, dimStyle, { backgroundColor }, style]}>
+    <View style={[styles.fallback, dimStyle, { backgroundColor: backgroundColor }, style]}>
       <Text style={[styles.initial, { color: textColor, fontSize: Math.round(size * 0.42) }]}>
         {initial}
       </Text>

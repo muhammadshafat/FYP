@@ -30,10 +30,12 @@ export default function TeacherPanelScreen({ navigation, route }) {
     const teacher = route?.params?.teacher;
     const tid = teacher?.tid;
 
+    // State variables
     const [unreadCount, setUnreadCount] = useState(0);
     const [pendingComplaints, setPendingComplaints] = useState(0);
 
-    // ── Unread count & pending complaints: loads on open and on return ──
+    // Load unread count & pending complaints on open and on return
+    // Kept in useCallback because it is used in the useEffect dependency array below.
     const loadUnreadCount = useCallback(async () => {
         if (tid === undefined || tid === null) return;
         try {
@@ -56,7 +58,7 @@ export default function TeacherPanelScreen({ navigation, route }) {
         return unsubscribe;
     }, [navigation, loadUnreadCount]);
 
-    // ── Opens the inbox with the teacher object AND the teacher id ──
+    // Button handlers
     const openNotifications = () => {
         navigation.navigate('notificationinbox', {
             role: 'teacher',
@@ -72,6 +74,13 @@ export default function TeacherPanelScreen({ navigation, route }) {
         });
     };
 
+    const handleLogout = () => {
+        navigation.reset({
+            index: 0,
+            routes: [{ name: 'Login' }],
+        });
+    };
+
     const handleAction = (id) => {
         if (id === 'add') {
             navigation.navigate('addnewdairy', { teacher });
@@ -80,7 +89,19 @@ export default function TeacherPanelScreen({ navigation, route }) {
         }
     };
 
+    // Display text helpers
     const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
+
+    let notificationsSubtitle = 'Messages from the principal';
+    if (unreadCount > 0) {
+        notificationsSubtitle = `${unreadCount} unread from the principal`;
+    }
+
+    let complaintsSubtitle = 'Class, subject & behavior reports';
+    if (pendingComplaints > 0) {
+        const suffix = pendingComplaints > 1 ? 's' : '';
+        complaintsSubtitle = `${pendingComplaints} pending complaint${suffix}`;
+    }
 
     return (
         <SafeAreaView style={styles.safeArea}>
@@ -106,14 +127,7 @@ export default function TeacherPanelScreen({ navigation, route }) {
                         ) : null}
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                        onPress={() =>
-                            navigation.reset({
-                                index: 0,
-                                routes: [{ name: 'Login' }],
-                            })
-                        }
-                    >
+                    <TouchableOpacity onPress={handleLogout}>
                         <Text style={styles.logoutText}>Logout</Text>
                     </TouchableOpacity>
                 </View>
@@ -155,11 +169,7 @@ export default function TeacherPanelScreen({ navigation, route }) {
                     </View>
                     <View style={styles.notifCopy}>
                         <Text style={styles.notifTitle}>Notifications</Text>
-                        <Text style={styles.notifDesc}>
-                            {unreadCount > 0
-                                ? `${unreadCount} unread from the principal`
-                                : 'Messages from the principal'}
-                        </Text>
+                        <Text style={styles.notifDesc}>{notificationsSubtitle}</Text>
                     </View>
                     {unreadCount > 0 ? (
                         <View style={styles.unreadPill}>
@@ -181,11 +191,7 @@ export default function TeacherPanelScreen({ navigation, route }) {
                     </View>
                     <View style={styles.notifCopy}>
                         <Text style={styles.notifTitle}>Parent Complaints</Text>
-                        <Text style={styles.notifDesc}>
-                            {pendingComplaints > 0
-                                ? `${pendingComplaints} pending complaint${pendingComplaints > 1 ? 's' : ''}`
-                                : 'Class, subject & behavior reports'}
-                        </Text>
+                        <Text style={styles.notifDesc}>{complaintsSubtitle}</Text>
                     </View>
                     {pendingComplaints > 0 ? (
                         <View style={styles.unreadPill}>
